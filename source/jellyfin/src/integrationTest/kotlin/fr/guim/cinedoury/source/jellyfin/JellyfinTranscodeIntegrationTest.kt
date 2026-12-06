@@ -272,7 +272,10 @@ class JellyfinTranscodeIntegrationTest {
                     "WP(15635,16450)L(10000000,1):max-cll=1000,400"
             val input = "-f lavfi -i testsrc2=size=3840x1608:rate=2:duration=12"
             val silence = "-f lavfi -i anullsrc=channel_layout=5.1:sample_rate=48000 -t 12 -map 0:v -map 1:a"
-            val video = "-vf format=yuv420p10le -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le"
+            // The colours on the frames too: ffmpeg 8 (Ubuntu 26.04 runners) no longer writes those of the
+            // output options alone, and the film came out SDR.
+            val frames = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
+            val video = "-vf format=yuv420p10le,$frames -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le"
             val colours = "-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -c:a eac3 -b:a 384k"
             return listOf("ffmpeg", "-y", "-loglevel", "error") + "$input $silence $video".split(' ') +
                 listOf("-x265-params", x265) + colours.split(' ') + output.path
