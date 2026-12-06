@@ -74,7 +74,7 @@ class JellyfinTranscodeIntegrationTest {
             val source = source()
             val film = source.banquise()
             val stream = source.playback.playbackInfo(PlaybackInfoRequest(film.id, sdr))
-            assertEquals(PlayMethod.Transcode, stream.method, stream.url)
+            assertEquals(PlayMethod.Transcode, stream.method, "${stream.url} ${stream.source.video}")
             assertTrue(TranscodeReason.VideoRangeTypeNotSupported in stream.reasons, stream.reasons.toString())
             assertFalse(PlaybackFallback.wantsTs(stream), "the video is encoded again: nothing to ask in TS")
             assertEquals("1920", stream.param("MaxWidth"))
@@ -101,7 +101,7 @@ class JellyfinTranscodeIntegrationTest {
             val source = source()
             val film = source.banquise()
             val stream = source.playback.playbackInfo(PlaybackInfoRequest(film.id, sdr, maxBitrate = 40_000_000))
-            assertEquals(PlayMethod.Transcode, stream.method)
+            assertEquals(PlayMethod.Transcode, stream.method, "${stream.source.video}")
             assertEquals("1920", stream.param("MaxWidth"))
             assertTrue((stream.param("VideoBitrate")?.toInt() ?: 0) > 20_000_000, stream.url)
         }
@@ -171,6 +171,8 @@ class JellyfinTranscodeIntegrationTest {
     private suspend fun ffmpeg(stream: PlaybackStream): String =
         withContext(Dispatchers.IO) {
             val headers = stream.headers
+            // The logs before this transcoding: two in the same second share the date of their name (L5).
+            val before = logs(headers)
             val master = read(stream.url, headers)
             val base = stream.url.substringBefore("master.m3u8")
             val variant = master.lines().first { it.isNotBlank() && !it.startsWith("#") }
@@ -179,10 +181,8 @@ class JellyfinTranscodeIntegrationTest {
             read(base + segment, headers)
             val playSession = checkNotNull(stream.playSessionId)
             try {
-                // « FFmpeg.Transcode-<date>_<item>_<id>.log », « FFmpeg.DirectStream-… » for a copied video.
-                val logs = Regex(""""Name":"(FFmpeg\.[A-Za-z]+-[^"]+)"""").findAll(read("$url/System/Logs", headers))
-                logs
-                    .map { it.groupValues[1] }
+                logs(headers)
+                    .filterNot { it in before }
                     .sortedByDescending { it.substringAfter('-') }
                     .map { read("$url/System/Logs/Log?name=${URLEncoder.encode(it, "UTF-8")}", headers) }
                     .first { TITLE in it }
@@ -192,6 +192,13 @@ class JellyfinTranscodeIntegrationTest {
                 send("DELETE", "$url/Videos/ActiveEncodings?deviceId=$DEVICE&playSessionId=$playSession", headers)
             }
         }
+
+    /** « FFmpeg.Transcode-<date>_<item>_<id>.log », « FFmpeg.DirectStream-… » for a copied video. */
+    private fun logs(headers: Map<String, String>): List<String> =
+        Regex(""""Name":"(FFmpeg\.[A-Za-z]+-[^"]+)"""")
+            .findAll(read("$url/System/Logs", headers))
+            .map { it.groupValues[1] }
+            .toList()
 
     private fun read(
         address: String,
