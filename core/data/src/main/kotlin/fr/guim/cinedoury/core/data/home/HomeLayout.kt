@@ -21,6 +21,13 @@ enum class HomeRowType {
      * (essai réel 5). Never stored: [HomeLayouts.withContinue] shows the two rows as it.
      */
     Continue,
+
+    /**
+     * The row of the season (F1): Christmas, Halloween… ([HomeSeasons]). It shows only during its
+     * season, and the user moves or removes it like the others: the place is kept from one year to the
+     * next.
+     */
+    Seasonal,
 }
 
 /** « Reprendre » and « À suivre », which the mosaic shows as one row « Continuer ». */
@@ -63,21 +70,40 @@ val HomeRowType.defaultStyle: CardStyle
     get() =
         when (this) {
             HomeRowType.Resume, HomeRowType.NextUp, HomeRowType.Continue -> CardStyle.Thumbnail
-            HomeRowType.Latest, HomeRowType.RecentlyReleased -> CardStyle.Poster
+            HomeRowType.Latest, HomeRowType.RecentlyReleased, HomeRowType.Seasonal -> CardStyle.Poster
         }
 
 /** The home before the user changes it, and the edits of the customisation screen. */
+@Suppress("TooManyFunctions") // One function per edit of the customisation screen.
 object HomeLayouts {
     val DEFAULT: List<HomeRowConfig> =
         listOf(
             HomeRowConfig("resume", HomeRowType.Resume),
             HomeRowConfig("next-up", HomeRowType.NextUp),
+            HomeRowConfig(SEASONAL_ID, HomeRowType.Seasonal),
             HomeRowConfig("latest", HomeRowType.Latest),
             HomeRowConfig("released", HomeRowType.RecentlyReleased),
         )
 
     /** The id of the row « Continuer » (it is never stored). */
     const val CONTINUE_ID = "continue"
+
+    /** The id of the row of the season (F1). */
+    const val SEASONAL_ID = "seasonal"
+
+    /**
+     * [stored] with the row of the season (F1), for a home arranged before it existed: it goes where
+     * the default home has it, after « Reprendre » and « À suivre », unless the user took it out
+     * ([removed]: the home keeps that from one year to the next).
+     */
+    fun withSeasonal(
+        stored: List<HomeRowConfig>,
+        removed: Boolean,
+    ): List<HomeRowConfig> {
+        if (removed || stored.isEmpty() || stored.any { it.type == HomeRowType.Seasonal }) return stored
+        val at = stored.indexOfLast { it.type.continues } + 1
+        return stored.toMutableList().apply { add(at, HomeRowConfig(SEASONAL_ID, HomeRowType.Seasonal)) }
+    }
 
     /**
      * The layout under the mosaic « Ce soir » (essai réel 5): « Reprendre » and « À suivre » become

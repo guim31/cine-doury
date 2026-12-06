@@ -9,8 +9,10 @@ import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.home.CardStyle
 import fr.guim.cinedoury.core.data.home.HomeLayouts
 import fr.guim.cinedoury.core.data.home.HomeRepository
+import fr.guim.cinedoury.core.data.home.HomeRowSpec
 import fr.guim.cinedoury.core.data.home.HomeRowType
 import fr.guim.cinedoury.core.data.home.HomeRows
+import fr.guim.cinedoury.core.data.home.HomeSeason
 import fr.guim.cinedoury.core.data.home.ProfileKey
 import fr.guim.cinedoury.core.data.home.Tonight
 import fr.guim.cinedoury.core.data.home.TonightSources
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 
 /** A row as the home draws it. */
 @Immutable
@@ -50,6 +53,8 @@ data class HomeRow(
     val items: List<MediaItem>,
     /** « Continuer »: the row of the cache each playback in progress comes from (« Retirer de Continuer »). */
     val resumeRows: Map<ItemId, String> = emptyMap(),
+    /** The row of the season (F1): its name is the title of the row. */
+    val season: HomeSeason? = null,
 )
 
 /**
@@ -138,7 +143,7 @@ class HomeViewModel(
         } else {
             val cached =
                 combine(home.layout(profile), home.libraries(profile), home.rows(profile)) { layout, libraries, rows ->
-                    val specs = HomeRows.plan(layout, libraries.libraries, libraries.exclusions)
+                    val specs = HomeRows.plan(layout, libraries.libraries, libraries.exclusions, LocalDate.now(clock))
                     Triple(libraries.libraries, rows, specs)
                 }
             combine(
@@ -151,11 +156,18 @@ class HomeViewModel(
                 },
             ) { (libraries, rows, specs), hidden, chosen, color, refresh ->
                 val (done, failure, browsing) = Triple(refresh.done, refresh.failure, refresh.browsing)
-                val tonight = if (browsing.tonightMosaic) tonight(rows) else null
+                val tonight = if (browsing.tonightMosaic) tonight(rows, specs) else null
                 val shown =
                     specs.mapNotNull { spec ->
                         rows[spec.key]?.takeIf { it.isNotEmpty() }?.let {
-                            HomeRow(spec.key, spec.config.type, spec.library, spec.config.style, it)
+                            HomeRow(
+                                spec.key,
+                                spec.config.type,
+                                spec.library,
+                                spec.config.style,
+                                it,
+                                season = spec.season,
+                            )
                         }
                     }
                 HomeState(
@@ -187,15 +199,26 @@ class HomeViewModel(
         refresh()
     }
 
-    /** The mosaic « Ce soir » from its sources in the cache, null when they hold nothing yet. */
-    private fun tonight(rows: Map<String, List<MediaItem>>): TonightState? {
+    /**
+     * The mosaic « Ce soir » from its sources in the cache, null when they hold nothing yet. The row of
+     * the season, when the home shows it, gives it a title of the season (F1); the titles « Pas pour
+     * moi » stay out of it (F2).
+     */
+    private fun tonight(
+        rows: Map<String, List<MediaItem>>,
+        specs: List<HomeRowSpec>,
+    ): TonightState? {
         val keys = HomeRows.TonightKeys
+        val seasonal = specs.firstOrNull { it.season != null }
         val sources =
             TonightSources(
                 resume = rows[keys.RESUME].orEmpty(),
                 nextUp = rows[keys.NEXT_UP].orEmpty(),
                 latest = rows[keys.LATEST].orEmpty(),
                 rediscover = rows[keys.REDISCOVER].orEmpty(),
+                seasonal = seasonal?.let { rows[it.key] }.orEmpty(),
+                season = seasonal?.season,
+                notForMe = rows[keys.NOT_FOR_ME].orEmpty().map { it.id }.toSet(),
             )
         return Tonight.pick(sources, clock.instant()).takeIf { it.isNotEmpty() }?.let(::TonightState)
     }

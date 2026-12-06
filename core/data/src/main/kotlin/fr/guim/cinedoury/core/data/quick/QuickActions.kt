@@ -17,6 +17,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
 
@@ -41,6 +45,34 @@ class QuickActions(
     /** The change asked last for each item, until the server answered it. */
     private val running = mutableMapOf<ItemId, Job>()
 
+    /** « Pas pour moi » given or taken back in this session, by title (F2): the menus read it. */
+    private val notForMeTitles = mutableMapOf<ItemId, Boolean>()
+
+    private val notice = MutableStateFlow<NotForMeNotice?>(null)
+
+    /** The last « Pas pour moi », while its « Annuler » shows (F2); null otherwise. */
+    val notForMeNotice: StateFlow<NotForMeNotice?> = notice.asStateFlow()
+
+    /**
+     * Whether the title of [item] is kept out of « Ce soir » (F2): what this session did, else the
+     * rating the item came with (an episode does not carry its series').
+     */
+    fun isNotForMe(item: MediaItem): Boolean =
+        synchronized(notForMeTitles) { notForMeTitles[QuickOptions.notForMeTarget(item)] }
+            ?: (current(item).userData?.likes == false)
+
+    /** « Annuler » of the last « Pas pour moi »: the title comes back to « Ce soir ». */
+    fun undoNotForMe(): Job? {
+        val last = notice.value ?: return null
+        notice.value = null
+        return notForMe(last.card, excluded = false)
+    }
+
+    /** The message of the last « Pas pour moi » went away. */
+    fun dismissNotForMe(card: MediaItem? = null) {
+        notice.update { current -> if (card == null || current?.card == card) null else current }
+    }
+
     init {
         scope.launch { updates.updates.collect { (id, data) -> synchronized(known) { known[id] = data } } }
     }
@@ -57,6 +89,17 @@ class QuickActions(
         item: MediaItem,
         option: QuickOption,
         continueRow: String? = null,
+    ): Job? =
+        if (option == QuickOption.NotForMe || option == QuickOption.BackInTonight) {
+            notForMe(item, excluded = option == QuickOption.NotForMe)
+        } else {
+            change(item, option, continueRow)
+        }
+
+    private fun change(
+        item: MediaItem,
+        option: QuickOption,
+        continueRow: String?,
     ): Job? {
         val source = sessions.active.value?.library ?: return null
         val before = current(item).userData ?: UserData(false, Duration.ZERO, 0, false)
@@ -79,6 +122,63 @@ class QuickActions(
         synchronized(running) { running[item.id] = job }
         job.invokeOnCompletion { synchronized(running) { if (running[item.id] === job) running.remove(item.id) } }
         return job
+    }
+
+    /**
+     * « Pas pour moi » (F2) on the title of [item]: on the home at once (the mosaic takes another
+     * tile), then on the server, for the profile; a failure puts it back. Given, it offers « Annuler »
+     * ([notForMeNotice]).
+     */
+    private fun notForMe(
+        item: MediaItem,
+        excluded: Boolean,
+    ): Job? {
+        val active = sessions.active.value ?: return null
+        val source = active.library
+        val profile = ProfileKey(active.profile.serverId, active.profile.user.id.value)
+        val target = QuickOptions.notForMeTarget(item)
+        val before = isNotForMe(item)
+        val previous = synchronized(running) { running[target] }
+        val job =
+            scope.launch {
+                previous?.cancelAndJoin()
+                mark(profile, item, target, excluded)
+                try {
+                    val data = source.setNotForMe(target, excluded)
+                    synchronized(known) { known[target] = data }
+                    updates.publish(target, data)
+                } catch (error: SourceException) {
+                    FailureLog.warn("Quick menu « Pas pour moi » on ${target.value}", error)
+                    mark(profile, item, target, before)
+                    dismissNotForMe(item)
+                }
+            }
+        notice.value =
+            when {
+                excluded -> NotForMeNotice(item)
+                notice.value?.let { QuickOptions.notForMeTarget(it.card) } == target -> null
+                else -> notice.value
+            }
+        synchronized(running) { running[target] = job }
+        job.invokeOnCompletion { synchronized(running) { if (running[target] === job) running.remove(target) } }
+        return job
+    }
+
+    private suspend fun mark(
+        profile: ProfileKey,
+        item: MediaItem,
+        target: ItemId,
+        excluded: Boolean,
+    ) {
+        synchronized(notForMeTitles) { notForMeTitles[target] = excluded }
+        // The card's own data follows when it is the title (a film, a series), as the server will answer.
+        val data = synchronized(known) { known[target] } ?: item.userData?.takeIf { target == item.id }
+        if (data != null) {
+            val expected = data.copy(likes = if (excluded) false else null)
+            synchronized(known) { known[target] = expected }
+            updates.publish(target, expected)
+        }
+        home.setNotForMe(profile, item, excluded)
     }
 
     private suspend fun ask(
@@ -122,3 +222,8 @@ class QuickActions(
             )
     }
 }
+
+/** « Pas pour moi » just given on [card] (F2): its message offers « Annuler ». */
+data class NotForMeNotice(
+    val card: MediaItem,
+)

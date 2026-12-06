@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The rows of the seasons of the home (F1, HomeSeasons). -->
+    <string name="season_christmas">Noël</string>
+    <string name="season_halloween">Halloween</string>
+</resources>

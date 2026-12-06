@@ -273,6 +273,7 @@ internal fun UserItemDataDto.toModel() =
         isFavorite = isFavorite,
         unplayedCount = unplayedItemCount,
         lastPlayed = lastPlayedDate?.toInstant(),
+        likes = likes,
     )
 
 internal fun MediaSourceInfo.toModel(trickplay: List<TrickplayInfo> = emptyList()) =

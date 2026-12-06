@@ -128,6 +128,16 @@ interface LibrarySource {
      */
     suspend fun clearProgress(item: ItemId): UserData
 
+    /**
+     * « Pas pour moi » (F2): [item] leaves the mosaic « Ce soir » of the user ([excluded]) or comes
+     * back to it. Kept on the server, per user (Jellyfin: `Likes` false, or no rating). Returns the
+     * new data.
+     */
+    suspend fun setNotForMe(
+        item: ItemId,
+        excluded: Boolean,
+    ): UserData
+
     /** How the profile chooses its audio and subtitle tracks. */
     suspend fun playbackPreferences(): PlaybackPreferences
 

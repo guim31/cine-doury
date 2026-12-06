@@ -212,7 +212,7 @@ class HomeRepositoryTest {
             repository.saveLayout(profile, HomeLayouts.remove(HomeLayouts.DEFAULT, "resume"))
             repository.clear("home", "id-admin")
             assertEquals(emptyMap(), repository.rows(profile).first())
-            assertEquals(3, repository.layout(profile).first().size)
+            assertEquals(4, repository.layout(profile).first().size)
             repository.clear("home", null)
             assertEquals(HomeLayouts.DEFAULT, repository.layout(profile).first())
         }
@@ -242,5 +242,129 @@ class HomeRepositoryTest {
             assertEquals(LibraryView.Thumbnails, states.load(profile, Samples.films.id).view)
             states.save(profile, Samples.films.id, LibraryState(view = LibraryView.List))
             assertEquals(LibraryView.List, states.load(profile, Samples.films.id).view, "its own choice wins")
+        }
+
+    @Test
+    fun `the row of the season taken out stays out from one year to the next, an older home gets it`() =
+        runTest {
+            // A home arranged before the row existed (no line for it): it comes after « Reprendre ».
+            database.preferences().replaceLayout(
+                "home",
+                "id-admin",
+                listOf(
+                    fr.guim.cinedoury.core.data.db.HomeRowConfigEntity(
+                        "home",
+                        "id-admin",
+                        "latest",
+                        0,
+                        "Latest",
+                        "",
+                        "Poster",
+                        null,
+                    ),
+                    fr.guim.cinedoury.core.data.db.HomeRowConfigEntity(
+                        "home",
+                        "id-admin",
+                        "resume",
+                        1,
+                        "Resume",
+                        "",
+                        "Thumbnail",
+                        null,
+                    ),
+                ),
+            )
+            assertEquals(listOf("latest", "resume", "seasonal"), repository.layout(profile).first().map { it.id })
+            // Taken out: kept so, whatever the season.
+            repository.saveLayout(profile, HomeLayouts.remove(repository.layout(profile).first(), "seasonal"))
+            assertEquals(listOf("latest", "resume"), repository.layout(profile).first().map { it.id })
+            val moved = HomeLayouts.moveUp(repository.layout(profile).first(), "resume")
+            repository.saveLayout(profile, moved)
+            assertEquals(listOf("resume", "latest"), repository.layout(profile).first().map { it.id })
+            // Added back, where the user puts it.
+            repository.saveLayout(profile, HomeLayouts.add(moved, HomeRowType.Seasonal))
+            assertEquals(listOf("resume", "latest", "seasonal"), repository.layout(profile).first().map { it.id })
+        }
+
+    @Test
+    fun `the row of the season is read during its season with the tags of the season`() =
+        runTest {
+            val clock = java.time.Clock.fixed(Instant.parse("2026-12-20T18:00:00Z"), java.time.ZoneOffset.UTC)
+            val christmas = (1..5).map { film("noel-$it", 2000 + it).copy(communityRating = it.toFloat()) }
+            val tagged =
+                InMemorySource(
+                    libraries = Samples.all,
+                    contents = mapOf(Samples.films.id to christmas + film("ete")),
+                    tags = christmas.associate { it.id to setOf("christmas") },
+                )
+            val home = HomeRepository(database.homeCache(), database.preferences(), clock)
+            val user = Session(ServerAddress.of("http://192.0.2.10:8096"), "home", tagged.user("admin"), "t")
+            home.refresh(profile, tagged.open(user))
+            assertEquals(
+                listOf("noel-5", "noel-4", "noel-3", "noel-2", "noel-1"),
+                home.rows(profile).first()["seasonal:christmas"]?.map { it.title },
+            )
+            // In July, no row: nothing is asked.
+            val july = java.time.Clock.fixed(Instant.parse("2026-07-14T18:00:00Z"), java.time.ZoneOffset.UTC)
+            val summer = HomeRepository(database.homeCache(), database.preferences(), july)
+            summer.refresh(profile, tagged.open(user))
+            assertEquals(
+                null,
+                summer
+                    .rows(profile)
+                    .first()
+                    .keys
+                    .firstOrNull { it.startsWith("seasonal") },
+            )
+        }
+
+    @Test
+    fun `Pas pour moi reaches the mosaic at once and stays over an answer that does not know it yet`() =
+        runTest {
+            val notForMe = HomeRows.TonightKeys.NOT_FOR_ME
+            repository.refresh(profile, source.open(session), tonight = true)
+            assertEquals(emptyList(), repository.rows(profile).first()[notForMe].orEmpty())
+            repository.setNotForMe(profile, newFilm, excluded = true)
+            val rows = repository.rows(profile).first()
+            assertEquals(listOf("new"), rows[notForMe]?.map { it.title })
+            assertEquals(
+                false,
+                rows
+                    .getValue("latest:films")
+                    .single { it.title == "new" }
+                    .userData
+                    ?.likes,
+            )
+            // The server does not know it yet (the fake was not told): the home keeps it.
+            repository.refresh(profile, source.open(session), tonight = true)
+            assertEquals(listOf("new"), repository.rows(profile).first()[notForMe]?.map { it.title })
+            // An episode: its series, by the id and the title the episode knows.
+            val episode =
+                MediaItem(
+                    ItemId("ep"),
+                    fr.guim.cinedoury.core.model.ItemKind.Episode,
+                    "Mortes-eaux",
+                    episode =
+                        fr.guim.cinedoury.core.model
+                            .EpisodeInfo(ItemId("marees"), "Les Marées", null, 1, 2),
+                )
+            repository.setNotForMe(profile, episode, excluded = true)
+            val both = repository.rows(profile).first().getValue(notForMe)
+            assertEquals(listOf("new", "marees"), both.map { it.id.value })
+            assertEquals("Les Marées", both.last().title)
+            // « Annuler »: back at once, and after the next answer.
+            repository.setNotForMe(profile, newFilm, excluded = false)
+            assertEquals(listOf("marees"), repository.rows(profile).first()[notForMe]?.map { it.id.value })
+            repository.refresh(profile, source.open(session), tonight = true)
+            val after = repository.rows(profile).first()
+            assertEquals(listOf("marees"), after[notForMe]?.map { it.id.value })
+            assertEquals(
+                null,
+                after
+                    .getValue("latest:films")
+                    .single { it.title == "new" }
+                    .userData
+                    ?.likes,
+            )
         }
 }

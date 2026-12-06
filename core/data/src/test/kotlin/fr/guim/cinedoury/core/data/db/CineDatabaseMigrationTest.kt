@@ -201,12 +201,42 @@ class CineDatabaseMigrationTest {
         }
 
     @Test
+    fun `version 6 keeps the cards of the home in version 7, with no Pas pour moi yet`() =
+        runTest {
+            create("migration-6.db", 6).use { v6 ->
+                v6.execSQL(
+                    "INSERT INTO cached_items (server_id, user_id, item_id, kind, title, genres, played, " +
+                        "position_ms, play_count, favorite) " +
+                        "VALUES ('home', 'u1', 'phare', 'Movie', 'Le Phare', '', 0, 0, 0, 0)",
+                )
+                v6.execSQL(
+                    "INSERT INTO home_row_items (server_id, user_id, row_key, position, item_id) " +
+                        "VALUES ('home', 'u1', 'latest:films', 0, 'phare')",
+                )
+            }
+            val database = Room.databaseBuilder(context, CineDatabase::class.java, "migration-6.db").build()
+            try {
+                val home = HomeRepository(database.homeCache(), database.preferences())
+                val card =
+                    home
+                        .rows(ProfileKey("home", "u1"))
+                        .first()
+                        .getValue("latest:films")
+                        .single()
+                assertEquals("Le Phare", card.title)
+                assertEquals(null, card.userData?.likes)
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
     fun `the exported schema is the one of the code`() {
         val latest =
             File("schemas/${CineDatabase::class.java.name}").listFiles().orEmpty().maxOf {
                 it.nameWithoutExtension.toInt()
             }
-        assertEquals(6, latest, "export the schema of the new version (CineDatabase.version)")
+        assertEquals(7, latest, "export the schema of the new version (CineDatabase.version)")
     }
 
     @Test

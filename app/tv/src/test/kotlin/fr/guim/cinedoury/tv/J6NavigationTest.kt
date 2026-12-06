@@ -288,5 +288,8 @@ class J6NavigationTest {
     }
 }
 
-/** « Lire », « Ouvrir la fiche », « Marquer comme vu », « Ajouter aux favoris », then « Sélectionner ». */
-private const val QUICK_LINES_BEFORE_SELECT = 4
+/**
+ * « Lire », « Ouvrir la fiche », « Marquer comme vu », « Ajouter aux favoris », « Pas pour moi » (F2),
+ * then « Sélectionner ».
+ */
+private const val QUICK_LINES_BEFORE_SELECT = 5

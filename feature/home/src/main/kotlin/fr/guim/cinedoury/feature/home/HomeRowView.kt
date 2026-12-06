@@ -212,6 +212,10 @@ internal fun HomeRow.title(): String =
         HomeRowType.Continue -> {
             stringResource(R.string.row_continue)
         }
+
+        HomeRowType.Seasonal -> {
+            season?.let { stringResource(it.name) } ?: stringResource(R.string.row_seasonal)
+        }
     }
 
 /** A row not read yet: a title and thumbnails, of their exact size. */

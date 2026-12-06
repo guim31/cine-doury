@@ -22,20 +22,33 @@ enum class TonightKind {
 
     /** Never watched, or long ago: « JAMAIS VU », « PAS VU DEPUIS 2 ANS ». */
     Rediscover,
+
+    /** From the row of the season (F1), during its season: « NOËL ». */
+    Seasonal,
 }
 
-/** A tile of the mosaic. */
+/** A tile of the mosaic; [season] for a tile of the season. */
 data class TonightTile(
     val item: MediaItem,
     val kind: TonightKind,
+    val season: HomeSeason? = null,
 )
 
-/** What the mosaic is made of, as the server gave it (`HomeRows.fetchTonight`). */
+/**
+ * What the mosaic is made of, as the server gave it (`HomeRows.fetchTonight`).
+ *
+ * @param seasonal the row of the season, during its season (F1).
+ * @param notForMe the titles the user keeps out of the mosaic (F2), besides those whose own rating
+ *   says so: the series of its episodes.
+ */
 data class TonightSources(
     val resume: List<MediaItem> = emptyList(),
     val nextUp: List<MediaItem> = emptyList(),
     val latest: List<MediaItem> = emptyList(),
     val rediscover: List<MediaItem> = emptyList(),
+    val seasonal: List<MediaItem> = emptyList(),
+    val season: HomeSeason? = null,
+    val notForMe: Set<ItemId> = emptySet(),
 )
 
 /**
@@ -55,21 +68,29 @@ object Tonight {
     /**
      * The tiles, the large one first: the latest playback in progress, else the latest episode to
      * watch next, else the latest addition. Then, in this order: the other playbacks in progress,
-     * the episodes to watch next, the new episodes of series followed, the latest additions, a title
-     * to rediscover.
+     * the episodes to watch next, the new episodes of series followed, one unwatched title of the
+     * season (F1), the latest additions, a title to rediscover. A title « Pas pour moi » never shows
+     * (F2): the next one takes its place.
      */
     fun pick(
         sources: TonightSources,
         now: Instant,
     ): List<TonightTile> {
-        val (fresh, next) = sources.nextUp.partition { it.isNew(now) }
-        val resume = sources.resume.map { TonightTile(it, TonightKind.Resume) }
+        val kept = { items: List<MediaItem> -> items.filterNot { it.isNotForMe(sources.notForMe) } }
+        val nextUps = kept(sources.nextUp)
+        val (fresh, next) = nextUps.partition { it.isNew(now) }
+        val resume = kept(sources.resume).map { TonightTile(it, TonightKind.Resume) }
         val nextUp = next.map { TonightTile(it, TonightKind.NextUp) }
         val new = fresh.map { TonightTile(it, TonightKind.NewEpisode) }
-        val added = sources.latest.map { TonightTile(it, TonightKind.Added) }
-        val rediscover = rediscover(sources.rediscover, now).map { TonightTile(it, TonightKind.Rediscover) }
+        val seasonal =
+            kept(sources.seasonal)
+                .filter { it.userData?.played != true }
+                .take(1)
+                .map { TonightTile(it, TonightKind.Seasonal, sources.season) }
+        val added = kept(sources.latest).map { TonightTile(it, TonightKind.Added) }
+        val rediscover = rediscover(kept(sources.rediscover), now).map { TonightTile(it, TonightKind.Rediscover) }
         // The server lists the next episodes the series watched last first.
-        val latestNext = sources.nextUp.firstOrNull()?.let { first -> (nextUp + new).first { it.item == first } }
+        val latestNext = nextUps.firstOrNull()?.let { first -> (nextUp + new).first { it.item == first } }
         val large = resume.firstOrNull() ?: latestNext ?: added.firstOrNull() ?: rediscover.firstOrNull()
         val tiles = mutableListOf<TonightTile>()
         val seen = mutableSetOf<ItemId>()
@@ -80,7 +101,7 @@ object Tonight {
             if (seen.add(key)) tiles += tile
         }
         large?.let(::add)
-        (resume + nextUp + new + added + rediscover).forEach(::add)
+        (resume + nextUp + new + seasonal + added + rediscover).forEach(::add)
         return tiles
     }
 
@@ -107,6 +128,10 @@ object Tonight {
         kind == ItemKind.Episode && dateAdded?.let { Duration.between(it, now) <= NEW_EPISODE } == true
 
     private val MediaItem.seriesOrSelf: ItemId get() = episode?.seriesId ?: id
+
+    /** Kept out of the mosaic (F2): by its own rating, or its series'. */
+    private fun MediaItem.isNotForMe(series: Set<ItemId>): Boolean =
+        userData?.likes == false || id in series || episode?.seriesId?.let { it in series } == true
 
     private const val SECONDS_PER_DAY = 86_400L
 }

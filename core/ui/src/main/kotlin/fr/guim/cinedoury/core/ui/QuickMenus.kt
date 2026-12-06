@@ -81,6 +81,12 @@ class QuickMenuState internal constructor(
         this.item = item
     }
 
+    /**
+     * Gives the focus to the card the menu came from, if it is still on screen (F2: after « Pas pour
+     * moi », a tile of « Ce soir » is not). True when it took it.
+     */
+    fun refocus(): Boolean = runCatching { requester.requestFocus() }.getOrDefault(false)
+
     /** Closes the menu: the focus goes back to the card it came from. */
     fun close() {
         item = null
@@ -148,7 +154,13 @@ fun QuickMenuHost(
     val continueRow = menu.continueRow
     BackHandler { menu.close() }
     val options =
-        QuickOptions.of(item, inContinue = continueRow != null, canSelect = onSelect != null, seasonsOpen = seasonsOpen)
+        QuickOptions.of(
+            item,
+            inContinue = continueRow != null,
+            canSelect = onSelect != null,
+            seasonsOpen = seasonsOpen,
+            notForMe = actions?.isNotForMe(item) ?: (item.userData?.likes == false),
+        )
     val labels = options.associateWith { option -> option.label() }
     QuickMenu(
         title = item.cardTitle,
@@ -204,6 +216,8 @@ internal fun QuickOption.label(): String =
             QuickOption.AddFavorite -> R.string.quick_add_favorite
             QuickOption.RemoveFavorite -> R.string.quick_remove_favorite
             QuickOption.Select -> R.string.quick_select
+            QuickOption.NotForMe -> R.string.quick_not_for_me
+            QuickOption.BackInTonight -> R.string.quick_back_in_tonight
         },
     )
 
@@ -220,4 +234,6 @@ internal val QuickOption.icon: ImageVector
             QuickOption.AddFavorite -> CineIcons.NotFavorite
             QuickOption.RemoveFavorite -> CineIcons.Favorite
             QuickOption.Select -> CineIcons.Checked
+            QuickOption.NotForMe -> CineIcons.Hide
+            QuickOption.BackInTonight -> CineIcons.Show
         }

@@ -6,6 +6,7 @@ import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
@@ -57,6 +58,8 @@ data class CachedItemEntity(
     @ColumnInfo(name = "season_number") val seasonNumber: Int?,
     @ColumnInfo(name = "episode_number") val episodeNumber: Int?,
     @ColumnInfo(name = "child_count") val childCount: Int?,
+    /** The user's rating (F2): false is « Pas pour moi »; null without one. */
+    @ColumnInfo(defaultValue = "NULL") val likes: Boolean? = null,
 )
 
 /** The place of an item in a cached home row. */
@@ -189,6 +192,63 @@ abstract class HomeCacheDao {
         itemId: String,
         favorite: Boolean,
     )
+
+    /** « Pas pour moi » given or taken back (F2), wherever the home shows the item. */
+    @Query(
+        """
+        UPDATE cached_items SET likes = :likes
+        WHERE server_id = :serverId AND user_id = :userId AND item_id = :itemId
+        """,
+    )
+    abstract suspend fun updateLikes(
+        serverId: String,
+        userId: String,
+        itemId: String,
+        likes: Boolean?,
+    )
+
+    /**
+     * Puts [item] at the end of the row [rowKey] (F2: a title kept out of « Ce soir »), unless it is
+     * there already. An item the cache holds keeps what it holds: [item] only fills a missing one.
+     */
+    @Transaction
+    open suspend fun addToRow(
+        serverId: String,
+        userId: String,
+        rowKey: String,
+        item: CachedItemEntity,
+    ) {
+        if (rowHas(serverId, userId, rowKey, item.itemId)) return
+        insertItemIfMissing(item)
+        val position = (lastPosition(serverId, userId, rowKey) ?: -1) + 1
+        insertRowItems(listOf(HomeRowItemEntity(serverId, userId, rowKey, position, item.itemId)))
+    }
+
+    @Query(
+        """
+        SELECT EXISTS(SELECT 1 FROM home_row_items
+        WHERE server_id = :serverId AND user_id = :userId AND row_key = :rowKey AND item_id = :itemId)
+        """,
+    )
+    protected abstract suspend fun rowHas(
+        serverId: String,
+        userId: String,
+        rowKey: String,
+        itemId: String,
+    ): Boolean
+
+    @Query(
+        "SELECT MAX(position) FROM home_row_items " +
+            "WHERE server_id = :serverId AND user_id = :userId AND row_key = :rowKey",
+    )
+    protected abstract suspend fun lastPosition(
+        serverId: String,
+        userId: String,
+        rowKey: String,
+    ): Int?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertItemIfMissing(item: CachedItemEntity)
 
     /** Takes an item out of one row (« Retirer de Continuer », essai réel 5). */
     @Query(

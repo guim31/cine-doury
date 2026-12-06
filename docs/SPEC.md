@@ -37,6 +37,7 @@ son domaine :
 | Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.34) | — |
 | Relecture de sécurité de la 1.0.6 (06/12/2026) : S1, le téléphone n'envoie jamais son jeton en clair à une adresse locale non prouvée (https seulement quand il existe, « Adresse locale seulement » au choix, adresse distante en `http://` refusée) ; S2, la clé de release n'est plus donnée au code qu'elle signe (construction sans secret, signature à part) ; S3, un retour arrière de version ne plante plus au lancement ; S4, attente croissante après 5 PIN faux, « Oublier le serveur » réservé aux administrateurs, PIN avant une suppression ; S5, clé de Seerr ; S6, mise à jour depuis l'appli ; S7, démarrage sans plantage en boucle ; S8 écarté | en revue (§ 4.34) | — |
 | Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
+| Saison et « Pas pour moi » (06/12/2026, demandé par le mainteneur) : F1, rangée de saison sur l'accueil (Noël, Halloween ; étiquettes TMDb mesurées sur le Jellyfin de test), personnalisable, et une tuile de saison dans « Ce soir » ; F2, « Pas pour moi » écarte un titre de « Ce soir », gardé sur le serveur (`Likes`), « Annuler » et « Ne plus l'écarter » ; base Room en version 7 | en revue (§ 4.36 ; captures dans `docs/screenshots/saison-pas-pour-moi/`, numéros 280 à 287) | [#32](https://github.com/guim31/cine-doury/pull/32) |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -3159,6 +3160,81 @@ sécurité sont traités à part (§ 4.33 et § 4.34, PR #29 et #30).
   - « Éléments à problème » : un second appui pendant une suppression est ignoré.
 - **Non prouvé** : les temps sur la Shield et le Chromecast en 4G (aucun appareil en session) ; la
   pastille « Accueil pas à jour » n'a pas de capture (son rendu suit celui de « À distance »).
+
+### 4.36 Rangée de saison et « Pas pour moi » (F1, F2, 06/12/2026)
+
+Deux fonctions demandées par le mainteneur, TV et téléphone (logique commune dans `:core:data`).
+
+- **F1. Rangée de saison.**
+  - **Une seule liste**, `HomeSeasons` (`:core:data`) : une entrée = un identifiant, un nom
+    (`season_*` de `core/data/src/main/res/values` et `values-en`), une fenêtre de jours (bornes
+    comprises, à cheval sur le nouvel an si la fin précède le début) et des étiquettes. Noël : 1er
+    décembre au 6 janvier ; Halloween : 15 octobre au 2 novembre. Deux saisons ne doivent pas se
+    chevaucher (la première gagne ; `SeasonalRowTest` le vérifie sur une année).
+  - **Étiquettes mesurées** sur le Jellyfin de test, fournisseurs en ligne ouverts le temps de la mesure
+    (`ci/jellyfin/season-tags.sh`, CI du 06/12/2026 ; quinze films connus, dossiers `[tmdbid-…]`) :
+    « christmas » sur 7 des 8 films de Noël (« Die Hard » n'a que « christmas party » et « christmas
+    spirit ») ; « halloween » sur 6 des 7 films d'Halloween (« Coraline » n'a aucune étiquette de saison).
+    « holiday » est écarté : les films d'Halloween l'ont aussi. Listes retenues : Noël, `christmas`,
+    `christmas party`, `christmas spirit`, `christmas eve`, `santa claus`, `xmas` ; Halloween,
+    `halloween`, `trick or treating`, `halloween party`. Jellyfin compare les étiquettes sans tenir
+    compte de la casse (`JellyfinSeasonIntegrationTest`).
+  - **Contenu** : `GET /Items?recursive=true&includeItemTypes=Movie,Series&tags=…` (plusieurs `tags` :
+    OU), non vus (`isPlayed=false`) triés par note, puis, si la rangée n'est pas pleine, les vus ;
+    **20 titres au plus**, **aucune rangée sous 4** (`HomeRows.SEASONAL_LIMIT`, `SEASONAL_MIN`). Toutes
+    les bibliothèques vidéo du profil en une requête, ou une par bibliothèque quand le profil en exclut
+    de l'accueil ou que la rangée en choisit. Les droits sont ceux du serveur pour le profil actif
+    (rien n'est filtré par l'appli) ; le cache de l'accueil est par profil, rien n'est partagé.
+  - **Date** : `LocalDate.now(clock)` de l'horloge injectée (`HomeRepository`, `HomeViewModel`) ; hors
+    saison, la rangée n'est pas planifiée et aucune requête ne part. La clé de la rangée porte la saison
+    (`seasonal:christmas`).
+  - **Plan de l'accueil** : `HomeRowType.Seasonal`, dans `HomeLayouts.DEFAULT` après « Reprendre » et
+    « À suivre » (donc juste sous « Continuer » avec la mosaïque). Un accueil personnalisé avant elle la
+    reçoit à cette place (`HomeLayouts.withSeasonal`) ; retirée, une ligne `SeasonalRemoved` est
+    gardée avec la disposition (Room, `home_layout`, type inconnu ignoré par les versions précédentes) :
+    elle ne revient pas la saison suivante. Elle se déplace, choisit ses bibliothèques et ses cartes comme
+    les autres ; on ne l'ajoute qu'une fois.
+  - **Rafraîchissement** : celui de l'accueil tel que revu au U2 et U3 (espacé, rangée en échec gardée
+    du cache) ; la rangée de saison n'est qu'une rangée de plus.
+  - **« Ce soir »** : pendant sa saison, et si l'accueil montre la rangée, le premier titre **non vu** de
+    la rangée prend une tuile, après les épisodes à suivre et avant les ajouts récents (`TonightKind.Seasonal`,
+    sur-titre « NOËL »). Une seule, pour que la mosaïque ne devienne pas toute de saison.
+- **F2. « Pas pour moi ».**
+  - **Où** : menu d'une carte (`QuickOptions`), sur la TV (appui long) et le téléphone (menu de la
+    carte), pour films, séries, saisons, épisodes et vidéos ; dans « Ce soir » comme ailleurs. Il
+    s'applique au **titre** : la série d'un épisode ou d'une saison (`QuickOptions.notForMeTarget`), la
+    mosaïque ne montrant qu'une fois une série.
+  - **Stockage sur le serveur, par utilisateur** : `POST /UserItems/{itemId}/Rating?likes=false`,
+    « Ne plus l'écarter » et « Annuler » : `DELETE /UserItems/{itemId}/Rating` (pas `likes=true` :
+    l'appli ne note rien d'autre). Vérifié sur le Jellyfin de test : `Likes` revient dans `UserData` de
+    `/Items`, `/Items/Latest`, `/UserItems/Resume`, `/Shows/NextUp` **sans champ à ajouter**. Mais un
+    épisode ne porte pas la note de sa série : le rafraîchissement de la mosaïque demande les séries de
+    ses épisodes par `ids=` (une requête, au plus 100 identifiants, seulement si la mosaïque a des
+    épisodes ; clé de cache `tonight:not-for-me`). `filters=Dislikes` ne convient pas : Jellyfin 12.3 y
+    range tout élément sans note.
+  - **Aussitôt** : `QuickActions` écrit d'abord sur l'appareil (cache de l'accueil : colonne `likes` et
+    liste `tonight:not-for-me`, `HomeRepository.setNotForMe`), puis demande au serveur ; un échec remet
+    l'état d'avant. La réponse du serveur passe par `UserDataUpdates` (écrans ouverts). Comme U4, le
+    choix est remis par-dessus une réponse du serveur qui ne le connaît pas encore, dix minutes.
+    `Tonight.pick` ignore les titres écartés : la tuile suivante prend la place.
+  - **« Annuler »** : un message discret 8 s (`CineMotion.UNDO_NOTICE_MILLIS`) ; TV, en bas de l'accueil,
+    son bouton prend le focus une fois le menu fermé (OK annule ; une flèche ou « Retour » le ferme), puis
+    le focus revient à la carte du menu ou, si elle a quitté l'écran (une tuile de la mosaïque), à la
+    grande tuile ; téléphone, une snackbar. Seul l'accueil l'affiche ; ailleurs, le menu du titre dit
+    « Ne plus l'écarter ».
+  - **Partout ailleurs**, le titre reste : seule la mosaïque lit la note.
+  - **Base Room en version 7** (`cached_items.likes`, migration automatique 6 → 7, testée) ; avec le S3,
+    une version à base 7 publiée interdit un retour arrière vers un code en base 6 ou moins.
+- **Preuves** : `SeasonalRowTest` (fenêtres, plan, ordre, seuils), `HomeLayoutsTest` et `HomeRepositoryTest`
+  (rangée retirée gardée, accueil ancien complété, lecture en saison et hors saison, « Pas pour moi »
+  aussitôt et par-dessus la réponse), `TonightTest`, `QuickOptionsTest`, `CineDatabaseMigrationTest`
+  (6 → 7), `NotForMeFlowTest` (appli TV réelle : la tuile part, une autre la remplace, le serveur est
+  prévenu, « Annuler » focalisé, OK remet le titre), `JellyfinSeasonIntegrationTest` (étiquettes sans
+  casse, `Likes` dans les listes, note retirée). Captures 280 à 284 (TV 4K) et 285 à 287 (téléphone).
+- **Non prouvé** : sur un vrai serveur peuplé par TMDb, la rangée dépend des mots-clés de chaque fiche
+  (« Coraline » n'y est pas) ; une série écartée depuis une autre session n'est connue d'un épisode de
+  la mosaïque qu'au rafraîchissement suivant ; le menu d'un épisode hors de l'accueil ne sait pas que sa
+  série est écartée (il propose « Pas pour moi », sans effet de plus) ; aucune mesure sur appareil.
 
 ## 5. Tests et CI
 

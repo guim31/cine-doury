@@ -136,4 +136,9 @@ data class UserData(
     val isFavorite: Boolean,
     val unplayedCount: Int? = null,
     val lastPlayed: Instant? = null,
+    /**
+     * The rating of the user (Jellyfin `Likes`): false is « Pas pour moi » (F2), which keeps the title
+     * out of the mosaic « Ce soir »; null when the user said nothing.
+     */
+    val likes: Boolean? = null,
 )

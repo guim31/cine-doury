@@ -8,8 +8,10 @@ import fr.guim.cinedoury.core.data.db.RailHiddenEntity
 import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.playback.withShown
 import fr.guim.cinedoury.core.model.ItemId
+import fr.guim.cinedoury.core.model.ItemKind
 import fr.guim.cinedoury.core.model.LibraryId
 import fr.guim.cinedoury.core.model.MediaItem
+import fr.guim.cinedoury.core.model.QuickOptions
 import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.LibrarySource
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * The home of a profile, cache first (`UI.md` principle 2, `SPEC.md` § 4.9): the screens show what
@@ -38,22 +41,40 @@ class HomeRepository(
     private val clock: Clock = Clock.systemDefaultZone(),
     private val pending: PendingStops? = null,
 ) {
-    /** The rows as the user arranged them; the default home until the first change. */
+    /**
+     * The rows as the user arranged them; the default home until the first change. A home arranged
+     * before the row of the season gets it, unless the user removed it (F1).
+     */
     fun layout(profile: ProfileKey): Flow<List<HomeRowConfig>> =
         preferences
             .observeLayout(profile.serverId, profile.userId)
-            .map { rows -> rows.mapNotNull { it.toModel() }.ifEmpty { HomeLayouts.DEFAULT } }
-            .distinctUntilChanged()
+            .map { rows ->
+                val removed = rows.any { it.type == SEASONAL_REMOVED }
+                HomeLayouts.withSeasonal(rows.mapNotNull { it.toModel() }, removed).ifEmpty { HomeLayouts.DEFAULT }
+            }.distinctUntilChanged()
 
+    /**
+     * Keeps [rows]. Without the row of the season, a line says it was removed (F1): the home does not
+     * add it back the next season. Older versions skip that line (an unknown type).
+     */
     suspend fun saveLayout(
         profile: ProfileKey,
         rows: List<HomeRowConfig>,
     ) {
-        preferences.replaceLayout(
-            profile.serverId,
-            profile.userId,
-            rows.mapIndexed { position, row -> row.toEntity(profile, position) },
-        )
+        val entities = rows.mapIndexed { position, row -> row.toEntity(profile, position) }
+        val removed =
+            HomeRowConfigEntity(
+                serverId = profile.serverId,
+                userId = profile.userId,
+                rowId = SEASONAL_REMOVED,
+                position = rows.size,
+                type = SEASONAL_REMOVED,
+                libraries = "",
+                style = CardStyle.Poster.name,
+                windowDays = null,
+            )
+        val seasonal = rows.any { it.type == HomeRowType.Seasonal }
+        preferences.replaceLayout(profile.serverId, profile.userId, if (seasonal) entities else entities + removed)
     }
 
     /** Back to the default home. */
@@ -117,7 +138,8 @@ class HomeRepository(
                 val exclusions = async { source.homeExclusions() }
                 UserLibraries(list.await(), exclusions.await())
             }
-        val specs = HomeRows.plan(layout(profile).first(), libraries.libraries, libraries.exclusions)
+        val specs =
+            HomeRows.plan(layout(profile).first(), libraries.libraries, libraries.exclusions, LocalDate.now(clock))
         // « Reprendre », « À suivre » and the latest additions once each, for the rows and the mosaic (U2).
         val shared = SharedReads(source)
         val failures = mutableListOf<SourceException>()
@@ -148,6 +170,7 @@ class HomeRepository(
         val kept = if (tonight) emptyMap() else cached.filterKeys { it in HomeRows.TonightKeys.ALL }
         val types = specs.associate { it.key to it.config.type }
         val recent = recentFor(profile)
+        val notForMe = notForMeFor(profile)
         val rows =
             read
                 .mapValues { (key, result) -> result.getOrNull() ?: cached[key].orEmpty() }
@@ -155,6 +178,8 @@ class HomeRepository(
                 .mapValues { (key, items) -> items.withRecent(recent, types[key] ?: key.resumeOfMosaic()) }
                 // What did not reach the server yet (L3), then what the user just did (U4).
                 .mapValues { (_, items) -> items.map { it.withShown(waiting) } }
+                // « Pas pour moi » given or taken back lately (F2), the server may not know it yet.
+                .withNotForMe(notForMe)
         cache.replaceLibraries(profile.serverId, profile.userId, libraries.toEntities(profile))
         cache.replaceRows(
             profile.serverId,
@@ -232,6 +257,41 @@ class HomeRepository(
         cache.updateFavorite(profile.serverId, profile.userId, item.value, favorite)
     }
 
+    /**
+     * « Pas pour moi » on [card] given ([excluded]) or taken back (F2), on the home at once: the
+     * rating of its title ([QuickOptions.notForMeTarget]: the series of an episode) on the cached
+     * cards, and the title in, or out of, the titles the mosaic leaves out. Kept over the server's
+     * answer for a while, like [updateUserData].
+     */
+    suspend fun setNotForMe(
+        profile: ProfileKey,
+        card: MediaItem,
+        excluded: Boolean,
+    ) {
+        val target = QuickOptions.notForMeTarget(card)
+        val title = card.notForMeTitle(target, excluded)
+        synchronized(notForMe) { notForMe[profile to target] = NotForMe(excluded, title, clock.instant()) }
+        changedAt = clock.instant()
+        cache.updateLikes(profile.serverId, profile.userId, target.value, title.userData?.likes)
+        val row = HomeRows.TonightKeys.NOT_FOR_ME
+        if (excluded) {
+            cache.addToRow(profile.serverId, profile.userId, row, title.toEntity(profile))
+        } else {
+            cache.removeFromRow(profile.serverId, profile.userId, row, target.value)
+        }
+    }
+
+    /** « Pas pour moi » given or taken back lately, by title (F2). */
+    private val notForMe = mutableMapOf<Pair<ProfileKey, ItemId>, NotForMe>()
+
+    private fun notForMeFor(profile: ProfileKey): Map<ItemId, NotForMe> {
+        val now = clock.instant()
+        return synchronized(notForMe) {
+            notForMe.entries.removeAll { (_, value) -> value.at < now.minus(RECENT) }
+            notForMe.filterKeys { it.first == profile }.entries.associate { (key, value) -> key.second to value }
+        }
+    }
+
     /** Takes [item] out of the row [rowKey] of the home, until the next refresh says otherwise. */
     suspend fun removeFromRow(
         profile: ProfileKey,
@@ -266,6 +326,60 @@ data class HomeRefresh(
     val failed: Set<String> = emptySet(),
     val requests: Map<String, Int> = emptyMap(),
 )
+
+/** The line of a stored layout that says the row of the season was removed (F1): not a type of row. */
+private const val SEASONAL_REMOVED = "SeasonalRemoved"
+
+/** « Pas pour moi » given or taken back (F2): [title] is the title as the mosaic leaves it out. */
+private data class NotForMe(
+    val excluded: Boolean,
+    val title: MediaItem,
+    val at: Instant,
+)
+
+/**
+ * The title « Pas pour moi » applies to, from the card it was chosen on (F2): the card itself, or its
+ * series, of which an episode knows the id and the title only (enough for the list of the mosaic).
+ */
+private fun MediaItem.notForMeTitle(
+    target: ItemId,
+    excluded: Boolean,
+): MediaItem {
+    val likes = if (excluded) false else null
+    if (target ==
+        id
+    ) {
+        return copy(
+            userData = (userData ?: UserData(false, kotlin.time.Duration.ZERO, 0, false)).copy(likes = likes),
+        )
+    }
+    return MediaItem(
+        id = target,
+        kind = ItemKind.Series,
+        title = episode?.seriesTitle ?: title,
+        userData = UserData(false, kotlin.time.Duration.ZERO, 0, false, likes = likes),
+    )
+}
+
+/**
+ * [notForMe] over the rows read: the cards of these titles carry the rating the user just gave, and the
+ * titles the mosaic leaves out are those the user just took out, and not those just put back.
+ */
+private fun Map<String, List<MediaItem>>.withNotForMe(notForMe: Map<ItemId, NotForMe>): Map<String, List<MediaItem>> {
+    if (notForMe.isEmpty()) return this
+    val key = HomeRows.TonightKeys.NOT_FOR_ME
+    val rated =
+        mapValues { (_, items) ->
+            items.map { item ->
+                val mine = notForMe[item.id] ?: return@map item
+                item.copy(userData = item.userData?.copy(likes = if (mine.excluded) false else null))
+            }
+        }
+    val current = this[key].orEmpty()
+    val out = notForMe.filterValues { it.excluded }.values.map { it.title }
+    val kept = (current + out).distinctBy { it.id }.filterNot { notForMe[it.id]?.excluded == false }
+    return rated + (key to kept)
+}
 
 /** How long what the user did stays over the server's answer (U4): the last report has long arrived. */
 private val RECENT: java.time.Duration = java.time.Duration.ofMinutes(10)

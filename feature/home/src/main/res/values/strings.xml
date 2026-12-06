@@ -56,4 +56,9 @@
     </plurals>
     <!-- Some rows of the home could not be read; the cached ones stay (U3). -->
     <string name="home_stale">Accueil pas à jour</string>
+    <!-- F1: the row of the season. -->
+    <string name="row_seasonal">De saison</string>
+    <string name="customize_season_days">%1$s, du %2$s au %3$s</string>
+    <string name="customize_season_separator">" ; "</string>
+    <string name="customize_seasonal_note">Seulement pendant sa saison, avec au moins %2$d titres : %1$s. Les films et séries dont les mots-clés (TMDb) la disent, non vus d\'abord.</string>
 </resources>

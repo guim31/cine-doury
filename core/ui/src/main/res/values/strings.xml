@@ -112,4 +112,9 @@
     <string name="mobile_libraries_title">Bibliothèques</string>
     <string name="mobile_libraries_empty_title">Aucune bibliothèque pour l\'instant.</string>
     <string name="mobile_libraries_empty_message">Ajoutez une bibliothèque de films ou de séries au serveur, puis revenez ici.</string>
+    <!-- F2: « Pas pour moi », the mosaic « Ce soir » leaves the title out. -->
+    <string name="quick_not_for_me">Pas pour moi</string>
+    <string name="quick_back_in_tonight">Ne plus l\'écarter</string>
+    <string name="not_for_me_notice">« %1$s » ne sera plus proposé dans « Ce soir »</string>
+    <string name="not_for_me_undo">Annuler</string>
 </resources>

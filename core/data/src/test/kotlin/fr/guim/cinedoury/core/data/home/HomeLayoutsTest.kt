@@ -10,9 +10,15 @@ class HomeLayoutsTest {
     private fun ids(rows: List<HomeRowConfig>) = rows.map { it.id }
 
     @Test
-    fun `the default home has the four rows of the 1_0`() {
+    fun `the default home has the four rows of the 1_0, and the row of the season after the first two`() {
         assertEquals(
-            listOf(HomeRowType.Resume, HomeRowType.NextUp, HomeRowType.Latest, HomeRowType.RecentlyReleased),
+            listOf(
+                HomeRowType.Resume,
+                HomeRowType.NextUp,
+                HomeRowType.Seasonal,
+                HomeRowType.Latest,
+                HomeRowType.RecentlyReleased,
+            ),
             rows.map { it.type },
         )
         assertEquals(14, rows.single { it.type == HomeRowType.NextUp }.windowDays)
@@ -21,8 +27,14 @@ class HomeLayoutsTest {
 
     @Test
     fun `moves a row up and down, not past the ends`() {
-        assertEquals(listOf("next-up", "resume", "latest", "released"), ids(HomeLayouts.moveUp(rows, "next-up")))
-        assertEquals(listOf("resume", "next-up", "released", "latest"), ids(HomeLayouts.moveDown(rows, "latest")))
+        assertEquals(
+            listOf("next-up", "resume", "seasonal", "latest", "released"),
+            ids(HomeLayouts.moveUp(rows, "next-up")),
+        )
+        assertEquals(
+            listOf("resume", "next-up", "seasonal", "released", "latest"),
+            ids(HomeLayouts.moveDown(rows, "latest")),
+        )
         assertEquals(rows, HomeLayouts.moveUp(rows, "resume"))
         assertEquals(rows, HomeLayouts.moveDown(rows, "released"))
         assertEquals(rows, HomeLayouts.moveDown(rows, "unknown"))
@@ -31,9 +43,9 @@ class HomeLayoutsTest {
     @Test
     fun `removes and adds rows, each with its own id`() {
         val removed = HomeLayouts.remove(rows, "resume")
-        assertEquals(listOf("next-up", "latest", "released"), ids(removed))
+        assertEquals(listOf("next-up", "seasonal", "latest", "released"), ids(removed))
         val added = HomeLayouts.add(HomeLayouts.add(removed, HomeRowType.Resume), HomeRowType.Resume)
-        assertEquals(listOf("next-up", "latest", "released", "resume", "resume-2"), ids(added))
+        assertEquals(listOf("next-up", "seasonal", "latest", "released", "resume", "resume-2"), ids(added))
     }
 
     @Test
@@ -57,7 +69,11 @@ class HomeLayoutsTest {
 
     @Test
     fun `under the mosaic, resume and next up are one row continue where the first stood`() {
-        val layout = HomeLayouts.moveDown(HomeLayouts.moveDown(rows, "next-up"), "resume")
+        val layout =
+            HomeLayouts.moveDown(
+                HomeLayouts.moveDown(rows.filterNot { it.id == "seasonal" }, "next-up"),
+                "resume",
+            )
         // latest, resume, released, next-up: « Continuer » takes the place of « Reprendre ».
         val view = HomeLayouts.withContinue(layout)
         assertEquals(listOf("latest", "continue", "released"), ids(view))
@@ -67,7 +83,7 @@ class HomeLayoutsTest {
         assertEquals(14, row.windowDays)
         assertEquals(emptySet(), row.libraries)
         // Without either row, no « Continuer ».
-        assertEquals(listOf("latest", "released"), ids(HomeLayouts.withContinue(rows.drop(2))))
+        assertEquals(listOf("seasonal", "latest", "released"), ids(HomeLayouts.withContinue(rows.drop(2))))
     }
 
     @Test
@@ -96,14 +112,31 @@ class HomeLayoutsTest {
         // Moved down, with posters: both rows, where « Continuer » now stands.
         val moved = HomeLayouts.update(HomeLayouts.moveDown(view, "continue"), "continue", HomeLayouts::toggleStyle)
         val stored = HomeLayouts.withoutContinue(moved, rows)
-        assertEquals(listOf("latest", "resume", "next-up", "released"), ids(stored))
+        assertEquals(listOf("seasonal", "resume", "next-up", "latest", "released"), ids(stored))
         assertEquals(listOf(CardStyle.Poster, CardStyle.Poster), stored.filter { it.type.continues }.map { it.style })
         assertEquals(14, stored.single { it.type == HomeRowType.NextUp }.windowDays)
         // Removed: both rows go; added back: both come back.
         val removed = HomeLayouts.withoutContinue(HomeLayouts.remove(view, "continue"), rows)
-        assertEquals(listOf("latest", "released"), ids(removed))
+        assertEquals(listOf("seasonal", "latest", "released"), ids(removed))
         val view2 = HomeLayouts.withContinue(removed)
         val added = HomeLayouts.withoutContinue(HomeLayouts.add(view2, HomeRowType.Continue), removed)
-        assertEquals(listOf("latest", "released", "resume", "next-up"), ids(added))
+        assertEquals(listOf("seasonal", "latest", "released", "resume", "next-up"), ids(added))
+    }
+
+    @Test
+    fun `a home arranged before the row of the season gets it after its rows in progress, unless removed`() {
+        val before =
+            listOf(
+                HomeRowConfig("latest", HomeRowType.Latest),
+                HomeRowConfig("resume", HomeRowType.Resume),
+                HomeRowConfig("released", HomeRowType.RecentlyReleased),
+            )
+        assertEquals(listOf("latest", "resume", "seasonal", "released"), ids(HomeLayouts.withSeasonal(before, false)))
+        assertEquals(before, HomeLayouts.withSeasonal(before, removed = true))
+        // Without rows in progress, at the top; already there, where the user put it.
+        val noResume = before.filterNot { it.id == "resume" }
+        assertEquals(listOf("seasonal", "latest", "released"), ids(HomeLayouts.withSeasonal(noResume, false)))
+        val moved = HomeLayouts.moveDown(HomeLayouts.moveDown(rows, "seasonal"), "seasonal")
+        assertEquals(moved, HomeLayouts.withSeasonal(moved, false))
     }
 }

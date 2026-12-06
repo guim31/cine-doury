@@ -27,6 +27,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -463,4 +464,20 @@ fun mobileGutter(width: Dp): Dp = if (width >= MobileSizes.compactWidth) MobileS
 @Composable
 fun MobileSpacer(height: Dp = CineSpacing.m) {
     Box(Modifier.height(height))
+}
+
+/** A message with one action at the bottom of a screen, « Annuler » (F2): Material's snackbar. */
+@Composable
+fun MobileUndoBar(
+    text: String,
+    action: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Snackbar(
+        modifier = modifier,
+        action = { TextButton(onClick = onAction) { Text(action) } },
+    ) {
+        Text(text, maxLines = 2)
+    }
 }

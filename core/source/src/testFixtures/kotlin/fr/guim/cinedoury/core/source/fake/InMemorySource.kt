@@ -45,6 +45,7 @@ import kotlin.time.Duration
  * @param collections the items of each collection.
  * @param similar what [LibrarySource.similar] gives for an item.
  * @param trailers the local trailers of an item.
+ * @param tags the tags of the items (F1, the seasonal rows): a filter on tags keeps those with one of them.
  */
 class InMemorySource(
     private val server: ServerInfo = ServerInfo(id = "in-memory", name = "En mémoire", version = "12.3.0"),
@@ -61,6 +62,7 @@ class InMemorySource(
     private val trailers: Map<ItemId, List<ItemId>> = emptyMap(),
     /** What each folder holds (fiches vides): its videos and its folders, by id. */
     private val folders: Map<ItemId, List<ItemId>> = emptyMap(),
+    private val tags: Map<ItemId, Set<String>> = emptyMap(),
     var preferences: PlaybackPreferences = PlaybackPreferences(),
     /** Playback, shared by every session. */
     val playback: InMemoryPlayback = InMemoryPlayback(),
@@ -283,6 +285,8 @@ class InMemorySource(
                     .filter { if (query.kinds.isEmpty()) it.id !in inFolders else it.kind in query.kinds }
                     .filter { InMemoryQueries.matches(it, query.filters) }
                     .filter { item ->
+                        query.filters.tags.isEmpty() || tags[item.id].orEmpty().any { it in query.filters.tags }
+                    }.filter { item ->
                         query.releasedBefore?.let { (item.premiereDate ?: return@filter false) <= it }
                             ?: true
                     }
@@ -464,6 +468,16 @@ class InMemorySource(
             val target = items[item] ?: throw SourceException.NotFound("item ${item.value}")
             val data = target.current().userData ?: UserData(false, Duration.ZERO, 0, false)
             return data.copy(isFavorite = favorite).also { changes[item] = it }
+        }
+
+        override suspend fun setNotForMe(
+            item: ItemId,
+            excluded: Boolean,
+        ): UserData {
+            count("setNotForMe")
+            val target = items[item] ?: throw SourceException.NotFound("item ${item.value}")
+            val data = target.current().userData ?: UserData(false, Duration.ZERO, 0, false)
+            return data.copy(likes = if (excluded) false else null).also { changes[item] = it }
         }
 
         override suspend fun clearProgress(item: ItemId): UserData {

@@ -54,4 +54,9 @@
     </plurals>
     <!-- Some rows of the home could not be read; the cached ones stay (U3). -->
     <string name="home_stale">Home not up to date</string>
+    <!-- F1: the row of the season. -->
+    <string name="row_seasonal">Seasonal</string>
+    <string name="customize_season_days">%1$s, %2$s to %3$s</string>
+    <string name="customize_season_separator">"; "</string>
+    <string name="customize_seasonal_note">Only during its season, with at least %2$d titles: %1$s. The films and series whose keywords (TMDb) say so, unwatched first.</string>
 </resources>
