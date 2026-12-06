@@ -11,6 +11,7 @@ import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.Page
 import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.PlaybackPreferences
+import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.UserData
 import java.time.Instant
 
@@ -74,8 +75,23 @@ interface LibrarySource {
     /** The seasons of a series, in order, with what the user watched. */
     suspend fun seasons(series: ItemId): List<MediaItem>
 
-    /** Every episode of a series, every season, in order, with what the user watched. */
-    suspend fun episodes(series: ItemId): List<MediaItem>
+    /**
+     * The episodes of a series with what the user watched: every season in order, or only [season]
+     * (audit de l'interface, U2: a long series shows one season at a time). For a season, the order
+     * is the server's: Jellyfin puts there the specials that air within it (`AirsBeforeSeasonNumber`,
+     * `AirsAfterSeasonNumber`, U11).
+     */
+    suspend fun episodes(
+        series: ItemId,
+        season: ItemId? = null,
+    ): List<MediaItem>
+
+    /**
+     * What the main button of a series plays (U2), without reading its episodes: the episode started
+     * last, else the server's next episode (Jellyfin `/Shows/NextUp?seriesId=`). Null when the server
+     * has neither: the series is watched to the end, or holds nothing.
+     */
+    suspend fun seriesPlay(series: ItemId): SmartPlay?
 
     /** Items of the libraries that look like [item] (same genres, people), the closest first. */
     suspend fun similar(item: ItemId, limit: Int): List<MediaItem>

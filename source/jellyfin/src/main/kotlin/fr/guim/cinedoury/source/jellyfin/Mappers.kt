@@ -137,18 +137,7 @@ internal fun BaseItemDto.toMediaItem(): MediaItem =
                 parentThumb = parentThumbImageTag?.let { parentImage(parentThumbItemId, JellyfinImageType.THUMB, it) },
             ),
         userData = userData?.toModel(),
-        episode =
-            if (type == BaseItemKind.EPISODE || type == BaseItemKind.SEASON) {
-                EpisodeInfo(
-                    seriesId = seriesId?.let { ItemId(it.toJellyfinId()) },
-                    seriesTitle = seriesName,
-                    seasonId = seasonId?.let { ItemId(it.toJellyfinId()) },
-                    seasonNumber = if (type == BaseItemKind.SEASON) indexNumber else parentIndexNumber,
-                    episodeNumber = if (type == BaseItemKind.EPISODE) indexNumber else null,
-                )
-            } else {
-                null
-            },
+        episode = episodeInfo(),
         childCount = childCount,
         mediaSources = mediaSources.orEmpty().map { it.toModel(trickplayOf(it.id)) },
         chapters =
@@ -352,4 +341,22 @@ private fun VideoRangeType.toModel(): VideoRange =
         -> VideoRange.DolbyVision
 
         VideoRangeType.UNKNOWN, VideoRangeType.DOVI_INVALID -> VideoRange.Unknown
+    }
+
+/** Where an episode or a season stands in its series; null for anything else. */
+private fun BaseItemDto.episodeInfo(): EpisodeInfo? =
+    if (type == BaseItemKind.EPISODE || type == BaseItemKind.SEASON) {
+        EpisodeInfo(
+            seriesId = seriesId?.let { ItemId(it.toJellyfinId()) },
+            seriesTitle = seriesName,
+            seasonId = seasonId?.let { ItemId(it.toJellyfinId()) },
+            seasonNumber = if (type == BaseItemKind.SEASON) indexNumber else parentIndexNumber,
+            episodeNumber = if (type == BaseItemKind.EPISODE) indexNumber else null,
+            // Where a special airs (U11); the server returns them with `SpecialEpisodeNumbers`.
+            airsBeforeSeason = airsBeforeSeasonNumber,
+            airsAfterSeason = airsAfterSeasonNumber,
+            airsBeforeEpisode = airsBeforeEpisodeNumber,
+        )
+    } else {
+        null
     }

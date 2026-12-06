@@ -14,6 +14,7 @@ import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.PlaybackPreferences
 import fr.guim.cinedoury.core.model.SearchText
 import fr.guim.cinedoury.core.model.ServerInfo
+import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.User
 import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.model.UserId
@@ -353,9 +354,21 @@ class InMemorySource(
                 }
         }
 
-        override suspend fun episodes(series: ItemId): List<MediaItem> {
+        override suspend fun episodes(
+            series: ItemId,
+            season: ItemId?,
+        ): List<MediaItem> {
             count("episodes")
-            return episodesOf(series)
+            return episodesOf(series).filter { season == null || it.episode?.seasonId == season }
+        }
+
+        // The rules of the 1.0.6, over every episode: what Jellyfin's resume and next up give.
+        override suspend fun seriesPlay(series: ItemId): SmartPlay? {
+            count("seriesPlay")
+            val episodes = episodesOf(series)
+            return SmartPlay.of(episodes)?.takeIf { play ->
+                play.resume || episodes.any { it.userData?.played != true }
+            }
         }
 
         override suspend fun similar(
