@@ -1,5 +1,6 @@
 package fr.guim.cinedoury.core.data.db
 
+import android.content.Context
 import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -7,6 +8,7 @@ import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.Upsert
@@ -65,6 +67,21 @@ abstract class CineDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "cine-doury.db"
+
+        /**
+         * The database of the app. A database written by a later version (a rollback release, `SPEC.md`
+         * § 4.18, S3) is dropped and made anew rather than refused: Room would throw at every start,
+         * before the update screen. The profiles are then signed out; the workflow refuses such a
+         * rollback anyway (`ci/release/version.sh`).
+         */
+        fun open(
+            context: Context,
+            name: String = NAME,
+        ): CineDatabase =
+            Room
+                .databaseBuilder(context, CineDatabase::class.java, name)
+                .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+                .build()
     }
 }
 

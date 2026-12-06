@@ -2,7 +2,6 @@ package fr.guim.cinedoury.core.data.di
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
-import androidx.room.Room
 import fr.guim.cinedoury.core.data.DeviceIdentity
 import fr.guim.cinedoury.core.data.ProfileRepository
 import fr.guim.cinedoury.core.data.ServerRepository
@@ -34,7 +33,7 @@ import org.koin.dsl.module
 /** `:core:data` for Koin. The app provides the `SourceConnector` and the `ServerDiscovery`. */
 val dataModule =
     module {
-        single { Room.databaseBuilder(androidContext(), CineDatabase::class.java, CineDatabase.NAME).build() }
+        single { CineDatabase.open(androidContext()) }
         single { get<CineDatabase>().servers() }
         single { get<CineDatabase>().profiles() }
         single { get<CineDatabase>().homeCache() }
