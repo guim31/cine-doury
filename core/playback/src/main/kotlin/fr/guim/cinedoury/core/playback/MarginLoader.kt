@@ -286,7 +286,9 @@ internal class MarginLoader(
         val behind = position - KEEP_BEHIND
         if (!behind.isPositive()) return
         val until = MarginPlan.indexAt(current.chunks, behind)
-        if (until <= trimmedTo) return
+        // A jump back: what lies from here on may be fetched again, and must be trimmed again (L13).
+        if (until < trimmedTo) trimmedTo = until
+        if (until == trimmedTo) return
         val cache = disk.cache
         if (current.segments) {
             for (index in trimmedTo until until) {
