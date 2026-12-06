@@ -89,4 +89,36 @@ class PlaybackReporterTest {
             runCurrent()
             assertEquals(listOf("start", "stopped", "start", "stopped"), playback.reports.map { it.first })
         }
+
+    @Test
+    fun `a stop that does not arrive is handed over, and each report that arrives is told (L3)`() =
+        runTest {
+            val playback = InMemoryPlayback()
+            val delivered = mutableListOf<PlaybackReport?>()
+            val lost = mutableListOf<Duration>()
+            val reporter = PlaybackReporter(playback, backgroundScope, delivered = { delivered += it }) { report() }
+            reporter.start()
+            runCurrent()
+            assertEquals(listOf<PlaybackReport?>(null), delivered)
+            playback.failure = SourceException.Unreachable()
+            position = 25.seconds
+            reporter.stop(report(), lost = { lost += position })
+            runCurrent()
+            assertEquals(listOf(25.seconds), lost)
+            assertEquals(1, delivered.size)
+        }
+
+    @Test
+    fun `held, no report every 10 seconds until the next one`() =
+        runTest {
+            val playback = InMemoryPlayback()
+            val reporter = PlaybackReporter(playback, backgroundScope) { report() }
+            reporter.start()
+            reporter.hold()
+            advanceTimeBy(60_000)
+            assertEquals(listOf("start"), playback.reports.map { it.first })
+            reporter.progress()
+            advanceTimeBy(10_001)
+            assertEquals(listOf("start", "progress", "progress"), playback.reports.map { it.first })
+        }
 }
