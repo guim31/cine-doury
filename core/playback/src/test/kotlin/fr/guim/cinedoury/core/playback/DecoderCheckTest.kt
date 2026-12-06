@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** When the player says the device has no decoder, and asks the server to transcode (`SPEC.md` § 4.11). */
 @OptIn(UnstableApi::class)
@@ -94,5 +95,12 @@ class DecoderCheckTest {
                 group(mp3InFmp4, C.FORMAT_EXCEEDS_CAPABILITIES),
             )
         assertNull(DecoderCheck.missing(tracks))
+    }
+
+    @Test
+    fun anAudioTrackWithoutDecoderNorAmplifierIsNotPlayed() {
+        // L11: chosen in direct play, it would fail in the decoder; the server is asked instead.
+        assertTrue(!DecoderCheck.plays(group(dts, C.FORMAT_UNSUPPORTED_SUBTYPE)))
+        assertTrue(DecoderCheck.plays(group(mp3InFmp4, C.FORMAT_EXCEEDS_CAPABILITIES)))
     }
 }

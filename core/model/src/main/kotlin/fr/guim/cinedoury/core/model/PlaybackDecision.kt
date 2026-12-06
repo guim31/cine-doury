@@ -243,3 +243,19 @@ object PlaybackFallback {
 
 /** HLS in fMP4 segments (`mp4`), as the server sends a stream to a device that decodes HEVC. */
 val PlaybackStream.fmp4Segments: Boolean get() = isHls && container.equals("mp4", ignoreCase = true)
+
+/**
+ * Whether this stream carries the subtitles [index] whatever its tracks turn out to be (L8): a file the
+ * server serves apart, a track of the file played as it is, the subtitles drawn into this very stream;
+ * null (none) always. Anything else (drawn into the picture for another track, in the segments of the
+ * server) needs another stream.
+ */
+fun PlaybackStream.carriesSubtitles(index: Int?): Boolean {
+    if (index == null) return true
+    return when (delivery(index)?.method) {
+        SubtitleMethod.External -> true
+        SubtitleMethod.Embed -> method == PlayMethod.DirectPlay
+        SubtitleMethod.Encode -> subtitleIndex == index
+        SubtitleMethod.Hls, SubtitleMethod.Drop, null -> false
+    }
+}

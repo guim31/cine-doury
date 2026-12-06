@@ -42,6 +42,7 @@ import fr.guim.cinedoury.core.model.PlaybackFailure
 import fr.guim.cinedoury.core.model.PlaybackStream
 import fr.guim.cinedoury.core.model.StreamType
 import fr.guim.cinedoury.core.model.SubtitleMethod
+import fr.guim.cinedoury.core.model.carriesSubtitles
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,7 +53,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * [VideoPlayer] on Media3 ExoPlayer (`SPEC.md` § 4.11):
- * - every request carries the headers of the source (Jellyfin: `Authorization`);
+ * - every request to the server carries the headers of the source (Jellyfin: `Authorization`), and
+ *   only those: not a subtitle file elsewhere, nor a redirection to another protocol (L15);
  * - a lost connection is retried, for about 90 s, while the buffer (up to 90 s) keeps playing;
  * - passthrough to the amplifier only for the formats the user allows ([allowedPassthrough]);
  * - without a Dolby Vision screen, a Dolby Vision decoder is never used: profile 8 plays its HDR10
@@ -80,7 +82,18 @@ class ExoVideoPlayer(
             .Factory()
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
-            .setAllowCrossProtocolRedirects(true)
+            // A redirection from https to http would carry the token in clear (L15). Jellyfin redirects
+            // none of its streams; an address that does is not followed by the API either (a POST).
+            .setAllowCrossProtocolRedirects(false)
+
+    /** The headers of the source, for the requests to the server only (L15); read on the threads of the loads. */
+    @Volatile private var serverHeaders: Map<String, String> = emptyMap()
+
+    /** The address of the stream: the requests to its origin may carry [serverHeaders]. */
+    @Volatile private var streamOrigin: String? = null
+
+    /** The requests of the player, the headers of the source added to those for the server (L15). */
+    private val serverSources = ResolvingDataSource.Factory(httpFactory) { spec -> spec.withServerHeaders() }
 
     /** The address of the server when the stream was asked for: the phone swaps it for the current one. */
     private var streamBase: String? = null
@@ -90,7 +103,10 @@ class ExoVideoPlayer(
         nomad?.let { options ->
             MarginLoader(
                 disk = options.cache,
-                upstream = ResolvingDataSource.Factory(httpFactory) { spec -> spec.withCurrentAddress(options) },
+                upstream =
+                    ResolvingDataSource.Factory(httpFactory) { spec ->
+                        spec.withCurrentAddress(options).withServerHeaders()
+                    },
                 network = options.network,
                 target = options.margin,
                 prefix = "p${nextPlayer.incrementAndGet()}|",
@@ -106,7 +122,7 @@ class ExoVideoPlayer(
             .Builder(context, Renderers(context, capabilities, allowedPassthrough, audioOffsetMillis, allowDolbyVision))
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(
-                    margin?.dataSources ?: dataSources.wrap(httpFactory),
+                    margin?.dataSources ?: dataSources.wrap(serverSources),
                 ).setLoadErrorHandlingPolicy(
                     if (nomad != null) NomadRetries() else DefaultLoadErrorHandlingPolicy(LOAD_RETRIES),
                 ),
@@ -289,7 +305,8 @@ class ExoVideoPlayer(
         loadsCompleted = 0
         failingLoads = 0
         lastLoadError = null
-        httpFactory.setDefaultRequestProperties(stream.headers)
+        serverHeaders = stream.headers
+        streamOrigin = stream.url
         streamId++
         started = false
         segments = null
@@ -356,6 +373,9 @@ class ExoVideoPlayer(
 
     override fun selectSubtitles(index: Int?): Boolean {
         if (!tracksApplied) {
+            // Before the tracks are known, only what this stream will carry for sure (L8): a file served
+            // apart, a track of the file played as it is, the subtitles drawn into this very stream.
+            if (stream?.carriesSubtitles(index) != true) return false
             pendingSubtitles = index
             return true
         }
@@ -374,10 +394,13 @@ class ExoVideoPlayer(
             current.source.streams
                 .filter { it.type == StreamType.Audio && !it.isExternal }
                 .indexOfFirst { it.index == index }
+        // A track the device cannot play (no decoder, nor the amplifier for it) is not chosen here: the
+        // server is asked for a stream it can play (L11), rather than a failure of the decoder.
         val group =
             exo.currentTracks.groups
                 .filter { it.type == C.TRACK_TYPE_AUDIO }
                 .getOrNull(order)
+                ?.takeIf { DecoderCheck.plays(it) }
         group?.let {
             exo.trackSelectionParameters =
                 exo.trackSelectionParameters
@@ -525,6 +548,12 @@ class ExoVideoPlayer(
                 started = started,
             ),
         )
+    }
+
+    /** The headers of the source, on a request to the server (where the stream comes from, or its address now). */
+    private fun DataSpec.withServerHeaders(): DataSpec {
+        val headers = ServerHeaders.of(uri, serverHeaders, listOf(streamOrigin, nomad?.address()))
+        return if (headers.isEmpty()) this else withAdditionalHeaders(headers)
     }
 
     /** The current address of the server in place of the one the stream was asked through. */
