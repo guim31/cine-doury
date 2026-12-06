@@ -17,22 +17,27 @@ import fr.guim.cinedoury.core.data.home.TonightSources
 import fr.guim.cinedoury.core.data.home.continues
 import fr.guim.cinedoury.core.data.library.LibraryIconRepository
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
+import fr.guim.cinedoury.core.data.prefs.Browsing
 import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.Library
 import fr.guim.cinedoury.core.model.MediaItem
+import fr.guim.cinedoury.core.source.LibrarySource
 import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.ui.Events
 import fr.guim.cinedoury.core.ui.RailState
 import fr.guim.cinedoury.core.ui.avatarSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Clock
+import java.time.Instant
 
 /** A row as the home draws it. */
 @Immutable
@@ -62,6 +67,8 @@ data class HomeState(
     val featuredBanner: Boolean = true,
     /** The mosaic « Ce soir » in place of the banner (essai réel 5); null when off, or nothing to show. */
     val tonight: TonightState? = null,
+    /** Some rows could not be read: those of the cache stay, a discreet pill says so (U3). */
+    val stale: Boolean = false,
 )
 
 /**
@@ -115,7 +122,11 @@ class HomeViewModel(
     private val profile = active?.let { ProfileKey(it.profile.serverId, it.profile.user.id.value) }
     private val refreshed = MutableStateFlow(false)
     private val error = MutableStateFlow<SourceException?>(null)
+    private val stale = MutableStateFlow(false)
     private var refreshing: Job? = null
+
+    /** When the server last answered every row: the home does not ask again within [SPACING] (U2). */
+    private var answeredAt: Instant? = null
     private val avatar = active?.let { sessions.avatarSource(it.profile.user) }
 
     /** The server rejected the token: the profile is signed out. */
@@ -134,10 +145,11 @@ class HomeViewModel(
                 cached,
                 home.railHidden(profile),
                 icons.chosen(profile.serverId),
-                combine(refreshed, error, preferences.browsing(profile)) { done, failure, browsing ->
-                    Triple(done, failure, browsing)
+                combine(refreshed, error, stale, preferences.browsing(profile)) { done, failure, partial, browsing ->
+                    Refreshing(done, failure, partial, browsing)
                 },
-            ) { (libraries, rows, specs), hidden, chosen, (done, failure, browsing) ->
+            ) { (libraries, rows, specs), hidden, chosen, refresh ->
+                val (done, failure, browsing) = Triple(refresh.done, refresh.failure, refresh.browsing)
                 val tonight = if (browsing.tonightMosaic) tonight(rows) else null
                 val shown =
                     specs.mapNotNull { spec ->
@@ -163,8 +175,10 @@ class HomeViewModel(
                     error = failure,
                     featuredBanner = browsing.featuredBanner,
                     tonight = tonight,
+                    stale = refresh.partial && failure == null,
                 )
-            }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeState())
+            }.flowOn(Dispatchers.Default)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, HomeState())
         }
 
     init {
@@ -184,27 +198,63 @@ class HomeViewModel(
         return Tonight.pick(sources, clock.instant()).takeIf { it.isNotEmpty() }?.let(::TonightState)
     }
 
-    /** Asks the server for the rows again (when the home opens, or comes back into view). */
-    fun refresh() {
+    /**
+     * Asks the server for the rows again: when the home opens, comes back into view ([force] false),
+     * or « Réessayer ». Coming back within [SPACING] of the last full answer asks nothing, unless the
+     * user changed an item since (U2): the 1.0.6 sent 25 to 30 requests at each return, a details
+     * screen just opened waiting behind them.
+     */
+    fun refresh(force: Boolean = false) {
         val profile = profile ?: return
         val source = active?.library ?: return
-        if (refreshing?.isActive == true) return
-        refreshing =
-            viewModelScope.launch {
-                try {
-                    val tonight = preferences.browsing(profile).first().tonightMosaic
-                    val written = home.refresh(profile, source, tonight)
-                    // Room gives the new rows a moment later: until then the home is not « empty ».
-                    if (written.values.any { it.isNotEmpty() }) home.rows(profile).first { it.isNotEmpty() }
-                    error.value = null
-                } catch (_: SourceException.Unauthorized) {
-                    sessions.sessionRejected()
-                    sessionEnded.send(Unit)
-                } catch (failure: SourceException) {
-                    error.value = failure
-                } finally {
-                    refreshed.value = true
-                }
-            }
+        if (refreshing?.isActive == true || (!force && upToDate())) return
+        refreshing = viewModelScope.launch { refreshNow(profile, source) }
+    }
+
+    /** The last full answer is recent, and nothing changed since (a film watched: a next episode). */
+    private fun upToDate(): Boolean {
+        val last = answeredAt ?: return false
+        val changed = home.changedAt?.let { it >= last } ?: false
+        return !changed && clock.instant() < last.plus(SPACING)
+    }
+
+    private suspend fun refreshNow(
+        profile: ProfileKey,
+        source: LibrarySource,
+    ) {
+        try {
+            val tonight = preferences.browsing(profile).first().tonightMosaic
+            val written = home.refresh(profile, source, tonight)
+            // Room gives the new rows a moment later: until then the home is not « empty ».
+            if (written.rows.values.any { it.isNotEmpty() }) home.rows(profile).first { it.isNotEmpty() }
+            error.value = null
+            stale.value = written.failed.isNotEmpty()
+            if (written.failed.isEmpty()) answeredAt = clock.instant()
+        } catch (_: SourceException.Unauthorized) {
+            sessions.sessionRejected()
+            sessionEnded.send(Unit)
+        } catch (failure: SourceException) {
+            error.value = failure
+            stale.value = true
+        } finally {
+            refreshed.value = true
+        }
+    }
+
+    /** The home left the screen: its refresh stops, the requests of the next screen go first (U2). */
+    fun stopRefreshing() {
+        refreshing?.cancel()
+    }
+
+    private data class Refreshing(
+        val done: Boolean,
+        val failure: SourceException?,
+        val partial: Boolean,
+        val browsing: Browsing,
+    )
+
+    private companion object {
+        /** The shortest time between two refreshes of the home that nothing asked for. */
+        val SPACING: java.time.Duration = java.time.Duration.ofSeconds(60)
     }
 }

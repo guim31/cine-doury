@@ -54,4 +54,6 @@
         <item quantity="many">Pas vu depuis %d mois</item>
         <item quantity="other">Pas vu depuis %d mois</item>
     </plurals>
+    <!-- Some rows of the home could not be read; the cached ones stay (U3). -->
+    <string name="home_stale">Accueil pas à jour</string>
 </resources>

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import fr.guim.cinedoury.core.designsystem.component.PrimaryButton
 import fr.guim.cinedoury.core.designsystem.component.ScrolledByIndex
 import fr.guim.cinedoury.core.designsystem.component.SecondaryButton
 import fr.guim.cinedoury.core.designsystem.component.SkeletonLine
+import fr.guim.cinedoury.core.designsystem.component.StatusPill
 import fr.guim.cinedoury.core.designsystem.component.featuredBannerMinHeight
 import fr.guim.cinedoury.core.designsystem.component.mosaicFocusRoom
 import fr.guim.cinedoury.core.designsystem.component.rememberCineFocus
@@ -115,14 +117,18 @@ fun HomeRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     CollectEvents(viewModel.sessionEnded) { navigation.sessionEnded() }
     // Back from another screen: the rows may have changed (a film watched).
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    // Spaced by the view model (60 s), stopped when the home leaves: the next screen's requests first (U2).
+    DisposableEffect(viewModel) {
+        viewModel.refresh()
+        onDispose { viewModel.stopRefreshing() }
+    }
     // The start is over once the rows show: the « fully drawn » time of a cold start (SPEC.md § 4.16).
     ReportDrawnWhen { state.rows != null }
     HomeScreen(
         state = state,
         sources = sessions::imageSource,
         navigation = navigation,
-        onRetry = viewModel::refresh,
+        onRetry = { viewModel.refresh(force = true) },
     )
 }
 
@@ -370,12 +376,18 @@ fun HomeScreen(
                 }
             }
         }
-        if (state.remote) {
-            RemoteIndicator(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = CineSpacing.safeVertical, end = CineSpacing.safeHorizontal),
-            )
+        if (state.remote || state.stale) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(CineSpacing.xs),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = CineSpacing.safeVertical, end = CineSpacing.safeHorizontal),
+            ) {
+                // Some rows could not be read: those of the cache stay on screen (U3).
+                if (state.stale) StatusPill(text = stringResource(R.string.home_stale), icon = CineIcons.Warning)
+                if (state.remote) RemoteIndicator()
+            }
         }
         AppRail(
             state = state.rail,

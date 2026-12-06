@@ -11,15 +11,20 @@ import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.LibraryId
 import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.UserData
+import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.LibrarySource
+import fr.guim.cinedoury.core.source.SourceException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.Clock
+import java.time.Instant
 
 /**
  * The home of a profile, cache first (`UI.md` principle 2, `SPEC.md` § 4.9): the screens show what
@@ -80,23 +85,29 @@ class HomeRepository(
         }
     }
 
-    /** The cached items of each row, by [HomeRowSpec.key]. */
+    /** The cached items of each row, by [HomeRowSpec.key]; converted off the main thread (U10). */
     fun rows(profile: ProfileKey): Flow<Map<String, List<MediaItem>>> =
         cache
             .observeRows(profile.serverId, profile.userId)
             .map { items -> items.groupBy({ it.rowKey }, { it.item.toModel() }) }
             .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
 
     /**
-     * Reads the libraries, then every row of the layout, and replaces the cache; returns the rows
-     * written. Fails with a `SourceException` and leaves the cache as it was if the server cannot
-     * answer.
+     * Reads the libraries, then every row of the layout, and replaces the cache; returns what was
+     * read. Fails with a `SourceException` and leaves the cache as it was if the libraries cannot be
+     * read, or no row can.
+     *
+     * A row that fails alone keeps what the cache had for it (audit de l'interface, U3): the 1.0.6
+     * wrote nothing as soon as one row failed, and said nothing while the home had rows to show.
+     * [HomeRefresh.failed] names those rows. What the user just did (a film finished, « vu ») is put
+     * back over the server's answer, which may not know it yet ([updateUserData], U4).
      */
     suspend fun refresh(
         profile: ProfileKey,
         source: LibrarySource,
         tonight: Boolean = false,
-    ): Map<String, List<MediaItem>> {
+    ): HomeRefresh {
         // The last reports that did not reach the server go first (L3): the rows then say where they stand.
         pending?.deliver(profile, source)
         val waiting = pending?.shown(profile).orEmpty()
@@ -107,7 +118,10 @@ class HomeRepository(
                 UserLibraries(list.await(), exclusions.await())
             }
         val specs = HomeRows.plan(layout(profile).first(), libraries.libraries, libraries.exclusions)
-        val rows =
+        // « Reprendre », « À suivre » and the latest additions once each, for the rows and the mosaic (U2).
+        val shared = SharedReads(source)
+        val failures = mutableListOf<SourceException>()
+        val read =
             coroutineScope {
                 // The mosaic « Ce soir » reads its own sources, whatever rows the home shows (essai réel 5).
                 val mosaic =
@@ -116,35 +130,83 @@ class HomeRepository(
                             HomeRows.fetchTonight(
                                 libraries.libraries,
                                 libraries.exclusions,
-                                source,
+                                shared,
                             )
                         } else {
                             emptyMap()
                         }
                     }
                 specs
-                    .map { spec -> async { spec.key to HomeRows.fetch(spec, source, clock) } }
+                    .map { spec -> async { spec.key to row { HomeRows.fetch(spec, shared, clock) } } }
                     .awaitAll()
-                    .toMap() + mosaic.await()
-            }.mapValues { (_, items) -> items.map { it.withShown(waiting) } }
+                    .toMap() + mosaic.await().mapValues { (_, items) -> Result.success(items) }
+            }
+        read.values.forEach { result -> result.exceptionOrNull()?.let { failures += it as SourceException } }
+        if (read.isNotEmpty() && failures.size == read.size) throw failures.first()
+        // Without the mosaic (a refresh from the settings), its sources stay as cached: the home may show it.
+        val cached = if (failures.isEmpty() && tonight) emptyMap() else rows(profile).first()
+        val kept = if (tonight) emptyMap() else cached.filterKeys { it in HomeRows.TonightKeys.ALL }
+        val types = specs.associate { it.key to it.config.type }
+        val recent = recentFor(profile)
+        val rows =
+            read
+                .mapValues { (key, result) -> result.getOrNull() ?: cached[key].orEmpty() }
+                .plus(kept)
+                .mapValues { (key, items) -> items.withRecent(recent, types[key] ?: key.resumeOfMosaic()) }
+                // What did not reach the server yet (L3), then what the user just did (U4).
+                .mapValues { (_, items) -> items.map { it.withShown(waiting) } }
         cache.replaceLibraries(profile.serverId, profile.userId, libraries.toEntities(profile))
         cache.replaceRows(
             profile.serverId,
             profile.userId,
             rows.mapValues { (_, items) -> items.map { it.toEntity(profile) } },
         )
-        return rows
+        return HomeRefresh(rows, failed = read.filterValues { it.isFailure }.keys, requests = shared.asked)
+    }
+
+    /** One row: its failure kept apart, the others go on (U3); a rejected token stops everything. */
+    private suspend fun row(read: suspend () -> List<MediaItem>): Result<List<MediaItem>> =
+        try {
+            Result.success(read())
+        } catch (rejected: SourceException.Unauthorized) {
+            throw rejected
+        } catch (error: SourceException) {
+            FailureLog.warn("Home: a row could not be read, the cached one stays", error)
+            Result.failure(error)
+        }
+
+    /**
+     * What the user did lately, by item, kept [RECENT] (U4). The player sends its last report in the
+     * background and the home reads the server as soon as it shows again: the answer may come before
+     * the report, with the film still in « Reprendre » at its old place.
+     */
+    private val recent = mutableMapOf<Pair<ProfileKey, ItemId>, Pair<UserData, Instant>>()
+
+    /** When the user last changed an item shown by the home: a refresh is worth it then, whenever (U2). */
+    @Volatile
+    var changedAt: Instant? = null
+        private set
+
+    private fun recentFor(profile: ProfileKey): Map<ItemId, UserData> {
+        val now = clock.instant()
+        return synchronized(recent) {
+            recent.entries.removeAll { (_, value) -> value.second < now.minus(RECENT) }
+            recent.filterKeys { it.first == profile }.entries.associate { (key, value) -> key.second to value.first }
+        }
     }
 
     /**
      * What the user did with [item] (`SPEC.md` § 4.11): the position and « vu » at the end of
-     * playback reach the cards of the home at once, before the next refresh.
+     * playback reach the cards of the home at once, before the next refresh, and stay over the
+     * server's answer until it knows them (U4).
      */
     suspend fun updateUserData(
         profile: ProfileKey,
         item: ItemId,
         data: UserData,
     ) {
+        synchronized(recent) { recent[profile to item] = data to clock.instant() }
+        changedAt = clock.instant()
         cache.updateUserData(
             serverId = profile.serverId,
             userId = profile.userId,
@@ -161,7 +223,14 @@ class HomeRepository(
         profile: ProfileKey,
         item: ItemId,
         favorite: Boolean,
-    ) = cache.updateFavorite(profile.serverId, profile.userId, item.value, favorite)
+    ) {
+        synchronized(recent) {
+            recent[profile to item]?.let { (data, at) ->
+                recent[profile to item] = data.copy(isFavorite = favorite) to at
+            }
+        }
+        cache.updateFavorite(profile.serverId, profile.userId, item.value, favorite)
+    }
 
     /** Takes [item] out of the row [rowKey] of the home, until the next refresh says otherwise. */
     suspend fun removeFromRow(
@@ -186,6 +255,56 @@ class HomeRepository(
         cache.clear(serverId, userId)
         if (userId == null) preferences.clearServer(serverId)
     }
+}
+
+/**
+ * What a refresh of the home read: the rows written, those that failed and kept the cache's (U3), and
+ * how many requests each list of the server took (U2, for the measures).
+ */
+data class HomeRefresh(
+    val rows: Map<String, List<MediaItem>>,
+    val failed: Set<String> = emptySet(),
+    val requests: Map<String, Int> = emptyMap(),
+)
+
+/** How long what the user did stays over the server's answer (U4): the last report has long arrived. */
+private val RECENT: java.time.Duration = java.time.Duration.ofMinutes(10)
+
+/** The mosaic's « Reprendre » behaves like the row; its other sources like any row. */
+private fun String.resumeOfMosaic(): HomeRowType? =
+    if (this == HomeRows.TonightKeys.RESUME) HomeRowType.Resume else null
+
+/**
+ * [recent] over the server's items, where the server does not know it yet (its last playback is
+ * older): the data shown is the user's, and a film finished or taken back to the start leaves a row of
+ * playbacks in progress (« Reprendre »; « Continuer » keeps the next episodes, at the start).
+ */
+internal fun List<MediaItem>.withRecent(
+    recent: Map<ItemId, UserData>,
+    type: HomeRowType?,
+): List<MediaItem> {
+    if (recent.isEmpty()) return this
+    return mapNotNull { item ->
+        val mine = recent[item.id] ?: return@mapNotNull item
+        val server = item.userData
+        if (server != null && server.knows(mine)) {
+            return@mapNotNull item.copy(userData = server.copy(isFavorite = mine.isFavorite))
+        }
+        val gone =
+            when (type) {
+                HomeRowType.Resume -> mine.played || !mine.playbackPosition.isPositive()
+                HomeRowType.Continue -> mine.played
+                else -> false
+            }
+        if (gone) null else item.copy(userData = mine)
+    }
+}
+
+/** The server played the item since [mine] was written: its data is the newer. */
+private fun UserData.knows(mine: UserData): Boolean {
+    val theirs = lastPlayed ?: return false
+    val ours = mine.lastPlayed ?: return false
+    return ours <= theirs
 }
 
 private fun HomeRowConfig.toEntity(

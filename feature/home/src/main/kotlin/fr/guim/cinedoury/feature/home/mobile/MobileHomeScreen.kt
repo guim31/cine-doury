@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -87,6 +88,9 @@ object MobileHomeTags {
     const val SCREEN = "home"
     const val SKELETON = "home-skeleton"
 
+    /** « Accueil pas à jour »: some rows could not be read (U3). */
+    const val STALE = "home-stale"
+
     fun tonight(index: Int) = "tonight-$index"
 
     fun row(key: String) = "row-$key"
@@ -106,8 +110,12 @@ fun MobileHomeRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     CollectEvents(viewModel.sessionEnded) { navigation.sessionEnded() }
     // Back from another screen: the rows may have changed (a film watched).
-    LaunchedEffect(Unit) { viewModel.refresh() }
-    MobileHomeScreen(state, sessions::imageSource, navigation, onRetry = viewModel::refresh)
+    // Spaced by the view model (60 s), stopped when the home leaves: the next screen's requests first (U2).
+    DisposableEffect(viewModel) {
+        viewModel.refresh()
+        onDispose { viewModel.stopRefreshing() }
+    }
+    MobileHomeScreen(state, sessions::imageSource, navigation, onRetry = { viewModel.refresh(force = true) })
 }
 
 /**
@@ -166,16 +174,30 @@ fun MobileHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(CineSpacing.m),
                 ) {
                     item(key = "header", contentType = "header") {
-                        Text(
-                            stringResource(UiR.string.brand_name),
-                            style = CineTheme.typography.title1,
-                            color = CineTheme.colors.accent,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             modifier =
-                                Modifier.statusBarsPadding().padding(
+                                Modifier.fillMaxWidth().statusBarsPadding().padding(
                                     horizontal = gutter,
                                     vertical = CineSpacing.xs,
                                 ),
-                        )
+                        ) {
+                            Text(
+                                stringResource(UiR.string.brand_name),
+                                style = CineTheme.typography.title1,
+                                color = CineTheme.colors.accent,
+                            )
+                            // Some rows could not be read: those of the cache stay on screen (U3).
+                            if (state.stale) {
+                                Text(
+                                    stringResource(R.string.home_stale),
+                                    style = CineTheme.typography.caption,
+                                    color = CineTheme.colors.text2,
+                                    modifier = Modifier.testTag(MobileHomeTags.STALE),
+                                )
+                            }
+                        }
                     }
                     state.tonight?.let { tonight ->
                         item(key = "tonight", contentType = "tonight") {
