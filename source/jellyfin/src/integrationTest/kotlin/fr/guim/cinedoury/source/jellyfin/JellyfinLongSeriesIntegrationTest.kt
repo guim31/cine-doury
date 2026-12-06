@@ -212,7 +212,9 @@ class JellyfinLongSeriesIntegrationTest {
                 println(line("1.0.6", old))
                 println(line("now", now))
                 println("U2 episodes read: 1.0.6 $all bytes (every season), now $one bytes (one season)")
-                assertTrue(now.map { it.first }.sorted()[ROUNDS / 2] <= old.map { it.first }.sorted()[ROUNDS / 2])
+                // The times are printed, not compared: without latency they differ by noise only. What
+                // the screen reads is what changes on a phone in 4G.
+                assertTrue(one * 3 < all, "one season reads far less than the whole series")
             } finally {
                 // A new sign-in of the same device revoked the first session: a fresh one.
                 val last = source()
