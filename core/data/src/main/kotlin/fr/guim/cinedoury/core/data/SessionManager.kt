@@ -33,6 +33,14 @@ sealed interface StartupTarget {
     /** First launch, or the server was forgotten. */
     data object NoServer : StartupTarget
 
+    /**
+     * The start failed on the device itself (database, settings, Keystore: S7): said, with
+     * « Réessayer », rather than a crash at every start.
+     */
+    data class Failed(
+        val error: SourceException,
+    ) : StartupTarget
+
     /** The saved server did not answer at any of its addresses. */
     data class Unreachable(
         val server: SavedServer,
@@ -95,8 +103,24 @@ class SessionManager(
 
     suspend fun setStartupMode(mode: StartupMode) = preferences.setStartupMode(mode)
 
-    /** Decides the first screen: reconnects to the saved server and opens the last profile if asked. */
-    suspend fun start(): StartupTarget {
+    /**
+     * Decides the first screen: reconnects to the saved server and opens the last profile if asked.
+     * Never throws (S7): an unexpected failure is [StartupTarget.Failed].
+     */
+    suspend fun start(): StartupTarget =
+        try {
+            startOrThrow()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (
+            @Suppress("TooGenericExceptionCaught") error: Exception,
+        ) {
+            FailureLog.error("Start failed", error)
+            currentConnection.value = null
+            StartupTarget.Failed(error as? SourceException ?: SourceException.Unexpected(error))
+        }
+
+    private suspend fun startOrThrow(): StartupTarget {
         val server = preferences.lastServerId()?.let { servers.get(it) } ?: return StartupTarget.NoServer
         val connection =
             try {

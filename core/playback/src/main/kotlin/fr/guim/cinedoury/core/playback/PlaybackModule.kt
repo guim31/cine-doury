@@ -1,6 +1,8 @@
 package fr.guim.cinedoury.core.playback
 
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import fr.guim.cinedoury.core.model.DeviceCapabilities
 import fr.guim.cinedoury.core.model.PlayerSettings
@@ -38,7 +40,8 @@ val playbackModule =
         single { PlaybackScope() }
         single {
             PlayerSettingsStore(
-                PreferenceDataStoreFactory.create {
+                // S7: a settings file unreadable starts over rather than crashing at every start.
+                PreferenceDataStoreFactory.create(ReplaceFileCorruptionHandler { emptyPreferences() }) {
                     androidContext().preferencesDataStoreFile(
                         PlayerSettingsStore.FILE,
                     )

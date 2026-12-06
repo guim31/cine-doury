@@ -246,7 +246,7 @@ private fun Screen(
 
         is Route.Unreachable -> {
             UnreachableScreen(
-                serverName = route.server.name,
+                serverName = route.server?.name ?: stringResource(UiR.string.brand_name),
                 error = route.error,
                 onRetry = { navigator.replaceAll(Route.Startup) },
                 onChangeServer = { navigator.replaceAll(Route.ServerSearch) },
@@ -625,6 +625,7 @@ private fun StartupTarget.toRoute(): Route =
     when (this) {
         StartupTarget.NoServer -> Route.Welcome
         is StartupTarget.Unreachable -> Route.Unreachable(server, error)
+        is StartupTarget.Failed -> Route.Unreachable(null, error)
         StartupTarget.Profiles -> Route.Profiles
         is StartupTarget.Pin -> Route.Pin(profile, PinPurpose.Unlock)
         StartupTarget.Home -> Route.Home

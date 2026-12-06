@@ -34,8 +34,9 @@ sealed interface Route {
         val restart: Boolean = false,
     ) : Route
 
+    /** [server] null: the start failed on the device itself (S7), before any server. */
     data class Unreachable(
-        val server: SavedServer,
+        val server: SavedServer?,
         val error: SourceException,
     ) : Route
 

@@ -93,7 +93,18 @@ class ProfileRepository(
     ): Session? {
         val entity = dao.get(profile.serverId, profile.user.id.value)
         val encrypted = entity?.encryptedToken ?: return null
-        val token = withContext(Dispatchers.Default) { cipher.decrypt(encrypted) }
+        val token =
+            withContext(Dispatchers.Default) {
+                try {
+                    cipher.decrypt(encrypted)
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") error: RuntimeException,
+                ) {
+                    // Whatever the Keystore throws: this profile signs in again, the app goes on (S7).
+                    FailureLog.warn("Profile ${profile.user.id.value}: token cipher failed", error)
+                    null
+                }
+            }
         // An unreadable token (Keystore key lost) signs the profile out.
         if (token == null) FailureLog.warn("Profile ${profile.user.id.value}: token unreadable, signed out")
         dao.upsert(if (token == null) entity.copy(encryptedToken = null) else entity.copy(lastUsedAt = clock()))

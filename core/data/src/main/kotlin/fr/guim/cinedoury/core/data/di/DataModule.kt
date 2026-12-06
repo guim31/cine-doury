@@ -1,6 +1,5 @@
 package fr.guim.cinedoury.core.data.di
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import fr.guim.cinedoury.core.data.DeviceIdentity
 import fr.guim.cinedoury.core.data.ProfileRepository
@@ -18,6 +17,7 @@ import fr.guim.cinedoury.core.data.manage.ManageRepository
 import fr.guim.cinedoury.core.data.manage.ManageUpdates
 import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
+import fr.guim.cinedoury.core.data.prefs.preferencesStore
 import fr.guim.cinedoury.core.data.quick.QuickActions
 import fr.guim.cinedoury.core.data.search.RequestSettings
 import fr.guim.cinedoury.core.data.search.SearchRepository
@@ -46,7 +46,7 @@ val dataModule =
         single { SeriesTracksRepository(get<CineDatabase>().seriesTracks()) }
         single {
             RequestSettings(
-                PreferenceDataStoreFactory.create { androidContext().preferencesDataStoreFile(RequestSettings.FILE) },
+                preferencesStore { androidContext().preferencesDataStoreFile(RequestSettings.FILE) },
                 get(),
             )
         }
@@ -54,7 +54,7 @@ val dataModule =
         single { IndexScheduler(get(), get(), get()) }
         single {
             PendingStops(
-                PreferenceDataStoreFactory.create { androidContext().preferencesDataStoreFile(PendingStops.FILE) },
+                preferencesStore { androidContext().preferencesDataStoreFile(PendingStops.FILE) },
             )
         }
         single { HomeRepository(get(), get(), pending = get()) }
@@ -69,7 +69,7 @@ val dataModule =
         single<TokenCipher> { KeystoreTokenCipher() }
         single {
             AppPreferences(
-                PreferenceDataStoreFactory.create { androidContext().preferencesDataStoreFile(AppPreferences.FILE) },
+                preferencesStore { androidContext().preferencesDataStoreFile(AppPreferences.FILE) },
             )
         }
         single { DeviceIdentity(androidContext()) }

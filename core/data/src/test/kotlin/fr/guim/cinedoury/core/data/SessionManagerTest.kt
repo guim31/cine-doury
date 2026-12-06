@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import fr.guim.cinedoury.core.data.db.CineDatabase
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
+import fr.guim.cinedoury.core.data.prefs.preferencesStore
 import fr.guim.cinedoury.core.data.security.PinCheck
 import fr.guim.cinedoury.core.data.security.PinThrottle
 import fr.guim.cinedoury.core.data.security.TokenCipher
@@ -29,6 +30,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.InvalidAlgorithmParameterException
+import java.security.ProviderException
 import java.time.Instant
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -448,5 +450,63 @@ class SessionManagerTest {
             assertTrue(sessions.mayDelete())
             now = now.plusSeconds(SessionManager.DELETION_WINDOW_SECONDS + 1)
             assertFalse(sessions.mayDelete())
+        }
+
+    // S7: a start that never crashes.
+
+    @Test
+    fun `a token the Keystore cannot read any more signs that profile out, the app goes on`() =
+        runTest {
+            sessions.addServer(address)
+            sessions.signIn(Credentials.Password("admin", "secret"))
+            sessions.setStartupMode(StartupMode.LastProfile)
+            val broken =
+                object : TokenCipher {
+                    override fun encrypt(token: String) = token
+
+                    override fun decrypt(encrypted: String): String = throw ProviderException(
+                        "Keystore operation failed",
+                    )
+                }
+            val restarted = manager(broken)
+            assertEquals(StartupTarget.Profiles, restarted.start())
+            assertFalse(
+                restarted
+                    .profiles()
+                    .first()
+                    .single { it.user.name == "admin" }
+                    .isSignedIn,
+            )
+        }
+
+    @Test
+    fun `an unexpected failure at start is a screen, never a crash`() =
+        runTest {
+            sessions.addServer(address)
+            val failing =
+                SessionManager(
+                    connector = InMemorySource(server = home, serverAt = { throw IllegalStateException("disk") }),
+                    servers = ServerRepository(database.servers()),
+                    profiles = ProfileRepository(database.profiles(), ReversingCipher()),
+                    preferences = preferences,
+                    resolver =
+                        AddressResolver(
+                            InMemorySource(server = home, serverAt = { throw IllegalStateException("disk") }),
+                        ),
+                )
+            val target = assertIs<StartupTarget.Failed>(failing.start())
+            assertIs<SourceException.Unexpected>(target.error)
+            assertNull(failing.connection.value)
+        }
+
+    @Test
+    fun `a settings file cut short starts over`() =
+        runTest {
+            val file =
+                File(createTempDirectory().toFile(), "broken.preferences_pb").apply {
+                    writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+                }
+            val store = preferencesStore(scope) { file }
+            assertNull(AppPreferences(store).lastServerId())
         }
 }
