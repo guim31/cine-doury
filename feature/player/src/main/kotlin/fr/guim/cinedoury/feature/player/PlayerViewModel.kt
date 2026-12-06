@@ -199,7 +199,7 @@ class PlayerViewModel(
         viewModelScope.launch { start(request) }
     }
 
-    @Suppress("CyclomaticComplexMethod") // The steps of a start, the phone's quality among them.
+    @Suppress("CyclomaticComplexMethod", "LongMethod") // The steps of a start, the phone's quality among them.
     private suspend fun start(
         request: PlaybackRequest,
         at: Duration? = null,
@@ -641,6 +641,11 @@ class PlayerViewModel(
     /** How long the player has stood paused, for the screen that may sleep (improvement 3). */
     private var pausedFor = Duration.ZERO
 
+    private fun notePause(snapshot: PlayerSnapshot) {
+        val moving = snapshot.playing || snapshot.buffering
+        pausedFor = if (moving) Duration.ZERO else pausedFor + TICK
+    }
+
     /** What the [GestureLog] was told last: playing, paused or buffering. */
     private var announced: String? = null
 
@@ -682,7 +687,7 @@ class PlayerViewModel(
         val shows = showsNext(state, position, duration)
         if (shows && snapshot.playing) countdown += TICK
         if (!shows) countdown = Duration.ZERO
-        pausedFor = if (snapshot.playing || snapshot.buffering) Duration.ZERO else pausedFor + TICK
+        notePause(snapshot)
         val total = state.settings.nextCountdownSeconds.seconds
         val left = countdownLeft(state, shows, position, duration)
         local.update {
@@ -771,7 +776,7 @@ class PlayerViewModel(
         elapsed += TICK
         val monitor = network ?: return
         val margin = snapshot.margin ?: return
-        if (qualityChosen || local.value.loading || asking != null || elapsed - sampledAt < QUALITY_LOOK) return
+        if (!adapting || elapsed - sampledAt < QUALITY_LOOK) return
         sampledAt = elapsed
         val kind = monitor.state.value.kind
         if (kind != networkKind && monitor.state.value.online) {
@@ -810,6 +815,9 @@ class PlayerViewModel(
             if (asked == generation && !finished) then()
         }
     }
+
+    /** The quality may change by itself: not chosen by hand, nothing loading nor asked for. */
+    private val adapting: Boolean get() = !qualityChosen && !local.value.loading && asking == null
 
     private fun changeQuality(maxBitrate: Int?) {
         if (maxBitrate == wanted().maxBitrate) return
@@ -908,7 +916,17 @@ class PlayerViewModel(
         allowDirect: Boolean = !fellBack && local.value.settings.directPlay != DirectPlayMode.Never,
         keepOnFailure: Boolean = true,
         attempt: Int = 1,
-    ) {
+    ) = reload(Reload(Choice(audioIndex, subtitleIndex, maxBitrate), allowDirect, keepOnFailure, attempt))
+
+    /** A stream asked again: its tracks and quality, whether direct play is allowed, how hard to try (L2). */
+    private data class Reload(
+        val choice: Choice,
+        val allowDirect: Boolean,
+        val keepOnFailure: Boolean,
+        val attempt: Int,
+    )
+
+    private fun reload(asked: Reload) {
         val source = source ?: return
         val player = player ?: return
         val state = local.value
@@ -916,76 +934,100 @@ class PlayerViewModel(
         state.capabilities?.let { profile = profileFor(state.settings, it) }
         val profile = streamProfile ?: return
         val at = player.snapshot().position.takeIf { it.isPositive() } ?: state.position
-        val asked = ++generation
-        asking = asked
-        choice = Choice(audioIndex, subtitleIndex, maxBitrate)
+        val generation = ++generation
+        asking = generation
+        choice = asked.choice
+        val request =
+            PlaybackInfoRequest(
+                item = state.item.id,
+                profile = profile,
+                sourceId = state.stream?.source?.id,
+                audioIndex = asked.choice.audioIndex,
+                subtitleIndex = asked.choice.subtitleIndex,
+                start = at,
+                maxBitrate = asked.choice.maxBitrate,
+                allowDirect = asked.allowDirect,
+                forceDirect = asked.allowDirect && state.settings.directPlay == DirectPlayMode.Forced,
+                copyVideo = StreamType.Video !in encoded,
+                copyAudio = StreamType.Audio !in encoded,
+            )
         viewModelScope.launch {
             val stream =
                 try {
-                    source.playback.playbackInfo(
-                        PlaybackInfoRequest(
-                            item = state.item.id,
-                            profile = profile,
-                            sourceId = state.stream?.source?.id,
-                            audioIndex = audioIndex,
-                            subtitleIndex = subtitleIndex,
-                            start = at,
-                            maxBitrate = maxBitrate,
-                            allowDirect = allowDirect,
-                            forceDirect = allowDirect && local.value.settings.directPlay == DirectPlayMode.Forced,
-                            copyVideo = StreamType.Video !in encoded,
-                            copyAudio = StreamType.Audio !in encoded,
-                        ),
-                    )
+                    source.playback.playbackInfo(request)
                 } catch (_: SourceException.Unauthorized) {
                     sessions.sessionRejected()
                     sessionEnded.send(Unit)
                     return@launch
                 } catch (error: SourceException) {
-                    if (asked != generation || this@PlayerViewModel.player !== player || finished) return@launch
-                    asking = null
-                    choice = null
-                    if (!keepOnFailure) {
-                        showError(PlayerError.Source(error))
-                        return@launch
-                    }
-                    FailureLog.warn(
-                        "Player: another stream not given (attempt $attempt), the stream of now plays on",
-                        error,
-                    )
-                    if (attempt >= RELOAD_ATTEMPTS) return@launch
-                    delay(RELOAD_RETRY)
-                    // Asked again unless something else was asked meanwhile, or the player went.
-                    if (asked == generation && this@PlayerViewModel.player === player && !finished) {
-                        reload(audioIndex, subtitleIndex, maxBitrate, allowDirect, keepOnFailure, attempt + 1)
-                    }
+                    notGiven(asked, generation, player, error)
                     return@launch
                 }
-            // The player went while the server answered (closed, released for another), another stream
-            // was asked since, or an error shows: nothing to play (L7, L9).
-            if (this@PlayerViewModel.player !== player || finished || asked != generation) return@launch
-            if (local.value.error != null) return@launch
-            asking = null
-            choice = null
-            logDecision(state.item, stream, fallback = fellBack, forced = false)
-            // « Stopped » for the stream of before, where it stands now; « started » for the new one.
-            reporter?.restart()
-            val now = player.snapshot().position.takeIf { it.isPositive() } ?: at
-            local.update {
-                it.copy(
-                    stream = stream,
-                    audioIndex = audioIndex,
-                    subtitleIndex = subtitleIndex,
-                    maxBitrate = maxBitrate,
-                    profile = this@PlayerViewModel.profile,
-                )
-            }
-            watch.reset()
-            player.load(stream, now, audioIndex, subtitleIndex)
-            // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
-            if (!screenStarted) player.pause()
-            reporter?.start()
+            given(asked.choice, generation, player, stream, at)
         }
+    }
+
+    /** Still wanted: nothing newer was asked, the player is the same, the screen is not closed. */
+    private fun stillWanted(
+        asked: Int,
+        player: VideoPlayer,
+    ): Boolean = asked == generation && this.player === player && !finished
+
+    /** The server did not give the stream asked (L2): the stream of now plays on, and it is asked again later. */
+    private suspend fun notGiven(
+        asked: Reload,
+        generation: Int,
+        player: VideoPlayer,
+        error: SourceException,
+    ) {
+        if (!stillWanted(generation, player)) return
+        asking = null
+        choice = null
+        if (!asked.keepOnFailure) {
+            showError(PlayerError.Source(error))
+            return
+        }
+        FailureLog.warn(
+            "Player: another stream not given (attempt ${asked.attempt}), the stream of now plays on",
+            error,
+        )
+        if (asked.attempt >= RELOAD_ATTEMPTS) return
+        delay(RELOAD_RETRY)
+        // Asked again unless something else was asked meanwhile, or the player went.
+        if (stillWanted(generation, player)) reload(asked.copy(attempt = asked.attempt + 1))
+    }
+
+    /** The stream asked, given: played from where the stream of before stands now. */
+    private fun given(
+        choice: Choice,
+        generation: Int,
+        player: VideoPlayer,
+        stream: PlaybackStream,
+        at: Duration,
+    ) {
+        // The player went while the server answered (closed, released for another), another stream
+        // was asked since, or an error shows: nothing to play (L7, L9).
+        if (!stillWanted(generation, player) || local.value.error != null) return
+        asking = null
+        this.choice = null
+        logDecision(local.value.item, stream, fallback = fellBack, forced = false)
+        // « Stopped » for the stream of before, where it stands now; « started » for the new one.
+        reporter?.restart()
+        val now = player.snapshot().position.takeIf { it.isPositive() } ?: at
+        local.update {
+            it.copy(
+                stream = stream,
+                audioIndex = choice.audioIndex,
+                subtitleIndex = choice.subtitleIndex,
+                maxBitrate = choice.maxBitrate,
+                profile = profile,
+            )
+        }
+        watch.reset()
+        player.load(stream, now, choice.audioIndex, choice.subtitleIndex)
+        // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
+        if (!screenStarted) player.pause()
+        reporter?.start()
     }
 
     /**

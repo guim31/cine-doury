@@ -177,21 +177,23 @@ class PendingStops(
             val fields = value.split(SEPARATOR)
             if (fields.size != FIELDS) return null
             return runCatching {
+                // In the order of [encode].
+                val next = fields.iterator()
                 Entry(
                     report =
                         PlaybackReport(
-                            item = ItemId(fields[0]),
-                            sourceId = fields[1],
-                            playSessionId = fields[2].ifEmpty { null },
-                            position = fields[3].toLong().milliseconds,
+                            item = ItemId(next.next()),
+                            sourceId = next.next(),
+                            playSessionId = next.next().ifEmpty { null },
+                            position = next.next().toLong().milliseconds,
                             paused = true,
-                            method = PlayMethod.valueOf(fields[4]),
+                            method = PlayMethod.valueOf(next.next()),
                             audioIndex = null,
                             subtitleIndex = null,
-                            failed = fields[5].toBooleanStrict(),
+                            failed = next.next().toBooleanStrict(),
                         ),
-                    shown = Shown(played = fields[6].toBooleanStrict(), position = fields[7].toLong().milliseconds),
-                    at = Instant.ofEpochMilli(fields[8].toLong()),
+                    shown = Shown(played = next.next().toBooleanStrict(), position = next.next().toLong().milliseconds),
+                    at = Instant.ofEpochMilli(next.next().toLong()),
                 )
             }.getOrNull()
         }

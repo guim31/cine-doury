@@ -23,17 +23,11 @@ internal object ServerHeaders {
 
     /** `http://192.0.2.10:8096`: the scheme, host and port of [uri], the port written even when implied. */
     fun origin(uri: Uri): String? {
-        val scheme = uri.scheme?.lowercase() ?: return null
-        val host = uri.host?.lowercase() ?: return null
-        val port =
-            uri.port.takeIf { it >= 0 } ?: when (scheme) {
-                "https" -> HTTPS_PORT
-                "http" -> HTTP_PORT
-                else -> return null
-            }
-        return "$scheme://$host:$port"
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        val port = uri.port.takeIf { it >= 0 } ?: DEFAULT_PORTS[scheme]
+        return if (host == null || port == null) null else "$scheme://$host:$port"
     }
 
-    private const val HTTP_PORT = 80
-    private const val HTTPS_PORT = 443
+    private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
 }

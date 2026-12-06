@@ -37,10 +37,10 @@ object PlaybackErrors {
      * error of the audio track (5xxx); null when it is not a decoding error, or when it does not say.
      */
     fun trackOf(error: PlaybackException): StreamType? {
-        if (error.errorCode in AUDIO_TRACK_ERRORS) return StreamType.Audio
-        if (error.errorCode !in DECODING_ERRORS) return null
-        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType ?: return null
+        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
         return when {
+            error.errorCode in AUDIO_TRACK_ERRORS -> StreamType.Audio
+            error.errorCode !in DECODING_ERRORS || mime == null -> null
             MimeTypes.isVideo(mime) -> StreamType.Video
             MimeTypes.isAudio(mime) -> StreamType.Audio
             else -> null
