@@ -17,6 +17,7 @@ val detailsModule =
                 manageUpdates = get(),
                 season = params.values.getOrNull(1) as ItemId?,
                 tracks = getOrNull(),
+                quick = getOrNull(),
             )
         }
     }

@@ -10,17 +10,17 @@ import fr.guim.cinedoury.core.model.SeriesStatus
 import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.endsAt
 import fr.guim.cinedoury.core.model.remaining
-import fr.guim.cinedoury.core.ui.LocalClock
 import fr.guim.cinedoury.core.ui.SEPARATOR
+import fr.guim.cinedoury.core.ui.currentMinute
 import fr.guim.cinedoury.core.ui.metadataLine
 import fr.guim.cinedoury.core.ui.toDateText
 import fr.guim.cinedoury.core.ui.toDurationText
 import fr.guim.cinedoury.core.ui.toTimeText
-import java.time.ZonedDateTime
 
-/** « S02E05 »: an episode in a button. */
+/** « S02E05 »: an episode in a button; a special by its title instead (U11: « S00E01 » says nothing). */
 @Composable
 internal fun MediaItem.shortCode(): String? {
+    if (episode?.special == true) return null
     val season = episode?.seasonNumber ?: return null
     val number = episode?.episodeNumber ?: return null
     return stringResource(R.string.episode_short, season, number)
@@ -51,7 +51,7 @@ internal fun MediaItem.detailsLine(): String? =
 @Composable
 internal fun MediaItem.endLine(): String? {
     if (kind !in setOf(ItemKind.Movie, ItemKind.Episode, ItemKind.Video)) return null
-    val end = endsAt(ZonedDateTime.now(LocalClock.current)) ?: return null
+    val end = endsAt(currentMinute()) ?: return null
     return stringResource(R.string.ends_at, end.toTimeText())
 }
 
@@ -167,10 +167,21 @@ internal fun MediaItem.episodeLine(): String? {
     return parts.joinToString(SEPARATOR).ifEmpty { null }
 }
 
-/** « 2. Mortes-eaux »: the number and the title of an episode. */
+/**
+ * « 2. Mortes-eaux »: the number and the title of an episode; « Spécial · Le Phare » for a special,
+ * which a season shows at the place it airs (U11).
+ */
 @Composable
 internal fun MediaItem.numberedTitle(): String =
-    episode?.episodeNumber?.let { stringResource(R.string.episode_numbered, it, title) } ?: title
+    when {
+        episode?.special == true -> stringResource(R.string.episode_special, title)
+        else -> episode?.episodeNumber?.let { stringResource(R.string.episode_numbered, it, title) } ?: title
+    }
+
+/** The tab of a season: « Spéciaux » for season 0, whatever the server calls it (U11). */
+@Composable
+internal fun MediaItem.seasonLabel(): String =
+    if (episode?.special == true) stringResource(R.string.season_specials) else title
 
 /** « Dossier · 0 élément »: why an item has nothing to play (fiches vides), for « ⋯ ». */
 @Composable

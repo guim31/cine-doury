@@ -1,7 +1,12 @@
 package fr.guim.cinedoury.core.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -15,15 +20,36 @@ import fr.guim.cinedoury.core.model.StreamType
 import fr.guim.cinedoury.core.model.TechBadge
 import fr.guim.cinedoury.core.model.VideoCodec
 import fr.guim.cinedoury.core.model.dynamicRange
+import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The clock of the screens (end times): the system's, a fixed one in screenshots. */
 val LocalClock = staticCompositionLocalOf<Clock> { Clock.systemDefaultZone() }
+
+/**
+ * Now by [LocalClock], read again at each new minute while the caller is shown: an end time follows
+ * the clock (`SPEC.md` § 4.10). The 1.0.6 read it once, when the line composed, and kept it.
+ */
+@Composable
+fun currentMinute(): ZonedDateTime {
+    val clock = LocalClock.current
+    var now by remember(clock) { mutableStateOf(ZonedDateTime.now(clock)) }
+    LaunchedEffect(clock) {
+        while (true) {
+            delay(MINUTE_MILLIS - clock.millis() % MINUTE_MILLIS)
+            now = ZonedDateTime.now(clock)
+        }
+    }
+    return now
+}
+
+private const val MINUTE_MILLIS = 60_000L
 
 /** The language of the screens (`fr` by default, `en`). */
 @Composable

@@ -296,7 +296,8 @@ internal object J3Samples {
             loaded = true,
             badges = listOf(TechBadge.FullHd, TechBadge.Surround51, TechBadge.LocalAudio),
             seasons = listOf(season("Les Marées", 1, 3), season("Les Marées", 2, 2)),
-            episodes = mareesEpisodes,
+            // Only the season shown is read (audit de l'interface, U2).
+            episodes = mareesEpisodes.filter { it.episode?.seasonNumber == 1 },
             season = ItemId("Les Marées-s1"),
             smartPlay = SmartPlay.of(mareesEpisodes),
             similar = similar.take(4),

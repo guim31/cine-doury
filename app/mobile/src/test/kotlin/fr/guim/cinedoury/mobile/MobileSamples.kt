@@ -316,7 +316,8 @@ internal object MobileSamples {
             item = show,
             loaded = true,
             seasons = seasons,
-            episodes = episodes,
+            // Only the season shown is read (audit de l'interface, U2).
+            episodes = episodes.filter { it.episode?.seasonId == seasons.first().id },
             season = seasons.first().id,
             smartPlay = SmartPlay.of(episodes),
         )

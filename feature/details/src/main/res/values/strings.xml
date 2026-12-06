@@ -72,4 +72,14 @@
         <item quantity="many">%1$d éléments</item>
         <item quantity="other">%1$d éléments</item>
     </plurals>
+    <!-- A special in the list of a season, at the place it airs (U11). -->
+    <string name="episode_special">Spécial\u00A0· %1$s</string>
+    <!-- The tab of season 0, last (U11). -->
+    <string name="season_specials">Spéciaux</string>
+    <!-- A folder holds more than the screen shows (audit de l'interface). -->
+    <plurals name="folder_first">
+        <item quantity="one">Le premier élément ; la suite dans la bibliothèque</item>
+        <item quantity="many">Les %d premiers éléments ; la suite dans la bibliothèque</item>
+        <item quantity="other">Les %d premiers éléments ; la suite dans la bibliothèque</item>
+    </plurals>
 </resources>

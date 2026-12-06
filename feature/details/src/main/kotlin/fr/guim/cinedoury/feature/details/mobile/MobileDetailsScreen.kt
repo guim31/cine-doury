@@ -94,6 +94,7 @@ import fr.guim.cinedoury.feature.details.hasMainButton
 import fr.guim.cinedoury.feature.details.nothingCause
 import fr.guim.cinedoury.feature.details.numberedTitle
 import fr.guim.cinedoury.feature.details.playLabel
+import fr.guim.cinedoury.feature.details.seasonLabel
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
@@ -107,6 +108,9 @@ object MobileDetailsTags {
     const val TRAILER = "details-trailer"
     const val TRACKS = "details-tracks"
     const val WATCHED = "details-watched"
+
+    /** The episodes of a series could not be read: the message and « Réessayer » (U7). */
+    const val EPISODES_ERROR = "details-episodes-error"
     const val FAVORITE = "details-favorite"
     const val SERIES = "details-series"
     const val OVERVIEW = "details-overview"
@@ -415,6 +419,7 @@ private fun LazyListScope.episodes(
     menu: MobileQuickMenu,
     gutter: Dp,
 ) {
+    if (state.item.kind != ItemKind.Series) return
     if (!state.flattened) {
         item(key = "seasons", contentType = "seasons") {
             LazyRow(
@@ -424,7 +429,7 @@ private fun LazyListScope.episodes(
                 items(state.seasons.size, key = { state.seasons[it].id.value }) { index ->
                     val season = state.seasons[index]
                     MobileChip(
-                        season.title,
+                        season.seasonLabel(),
                         selected = season.id == state.season,
                         onClick = { actions.selectSeason(season.id) },
                         modifier = Modifier.testTag(MobileDetailsTags.season(index)),
@@ -432,6 +437,13 @@ private fun LazyListScope.episodes(
                 }
             }
         }
+    }
+    // The season could not be read: said, with « Réessayer », never « Rien à lire » (U7).
+    state.episodesError?.let { error ->
+        item(key = "episodes-error", contentType = "episodes-error") {
+            MobileSourceError(error, actions::retry, Modifier.testTag(MobileDetailsTags.EPISODES_ERROR))
+        }
+        return
     }
     val episodes = state.shownEpisodes
     items(episodes.size, key = { "episode-${episodes[it].id.value}" }, contentType = { "episode" }) { index ->
