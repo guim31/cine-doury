@@ -3106,7 +3106,9 @@ sécurité sont traités à part (§ 4.33 et § 4.34, PR #29 et #30).
   n'importe quel profil, il ne peut pas être gardé) ; chaque profil remplit le sien en arrière-plan
   (`IndexScheduler`, par le profil ouvert), la recherche demandant au serveur en attendant. Preuves :
   `SearchRepositoryTest` (l'index d'un profil ne voit jamais celui d'un autre), migration 5 → 6
-  (`CineDatabaseMigrationTest`).
+  (`CineDatabaseMigrationTest`). Avec le S3 (§ 4.34) : une version à base 6 qui revient à la 1.0.6
+  (base 5) repart d'une base vide (`fallbackToDestructiveMigrationOnDowngrade`), et une fois une
+  version à base 6 publiée, `version.sh` refuse un retour arrière vers un code en base 5.
 - **U9. Saut A–Z en course.** Une nouvelle lettre annule la précédente. Preuve : `AuditInterfaceTest`
   (« K » répond après « M » : un seul saut).
 - **U10. Cache de l'accueil.** `HomeRepository.rows` et le `combine` de `HomeViewModel` tournent sur
