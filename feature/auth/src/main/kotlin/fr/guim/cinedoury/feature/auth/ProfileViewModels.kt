@@ -78,6 +78,9 @@ class ProfilesViewModel(
                 val listed = profiles ?: it.profiles
                 it.copy(profiles = listed, loading = false, error = error?.takeIf { _ -> listed.isEmpty() })
             }
+            // Then, the screen already shown and focused, the name and picture of each signed-in
+            // profile by its own token (U12); the list follows, the same keys, nothing moves.
+            sessions.refreshSignedInProfiles()
         }
     }
 

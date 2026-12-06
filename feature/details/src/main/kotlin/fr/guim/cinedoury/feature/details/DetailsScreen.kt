@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +42,7 @@ import fr.guim.cinedoury.core.designsystem.component.CineIcons
 import fr.guim.cinedoury.core.designsystem.component.ExpandableText
 import fr.guim.cinedoury.core.designsystem.component.FocusPivot
 import fr.guim.cinedoury.core.designsystem.component.GeneratedArtwork
+import fr.guim.cinedoury.core.designsystem.component.PosterSize
 import fr.guim.cinedoury.core.designsystem.component.PrimaryButton
 import fr.guim.cinedoury.core.designsystem.component.RoundIconButton
 import fr.guim.cinedoury.core.designsystem.component.TechBadges
@@ -138,6 +141,15 @@ object DetailsPreview {
     const val OVERVIEW = "details-overview"
     const val SEASON_WATCHED = "details-season-watched"
 
+    /** The row of the season tabs (U6). */
+    const val SEASONS = "details-seasons"
+
+    /** The episodes of a series could not be read: the message and « Réessayer » (U7). */
+    const val EPISODES_ERROR = "details-episodes-error"
+
+    /** « Les 200 premiers éléments »: a folder holds more than it shows. */
+    const val FOLDER_CUT = "details-folder-cut"
+
     /** « Rien à lire ici pour le moment » (fiches vides). */
     const val NOTHING = "details-nothing"
 
@@ -193,6 +205,7 @@ fun DetailsScreen(
 
     val play: () -> Unit = { actions.playRequest()?.let(navigation::play) }
     val open: (MediaItem) -> Unit = navigation::open
+    val perRow = folderColumns()
     val menu = rememberQuickMenu()
     Box(modifier = modifier.fillMaxSize().testTag("details")) {
         AmbientBackdrop(ambience = item.ambience)
@@ -242,7 +255,7 @@ fun DetailsScreen(
                         )
                     }
                     episodes(state, sources, actions, open, requesters) { focused = it }
-                    children(state, sources, open, requesters) { focused = it }
+                    children(state, sources, open, requesters, perRow) { focused = it }
                     rows(state, sources, open, requesters) { focused = it }
                 }
             }
@@ -433,6 +446,19 @@ private fun Hero(
 }
 
 private const val KEY_OVERVIEW = "overview"
+
+/** How many posters a row of a folder holds, across the screen less its margins. */
+@Composable
+private fun folderColumns(): Int {
+    val window = LocalWindowInfo.current.containerSize.width
+    // Not measured yet (the first frame of a test): a row of a common screen.
+    if (window <= 0) return FOLDER_COLUMNS
+    val width = with(LocalDensity.current) { window.toDp() }
+    val card = PosterSize.Normal.dp.width + CineSpacing.m
+    return ((width - CineSpacing.safeHorizontal * 2 + CineSpacing.m) / card).toInt().coerceAtLeast(1)
+}
+
+private const val FOLDER_COLUMNS = 6
 
 /** The poster (it flies from the card that was opened), the frame of an episode, a photo. */
 @Composable

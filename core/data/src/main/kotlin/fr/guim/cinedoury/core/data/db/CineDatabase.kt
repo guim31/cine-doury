@@ -12,6 +12,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.execSQL
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -40,13 +44,14 @@ import kotlinx.coroutines.flow.Flow
         RecentSearchEntity::class,
         SeriesTracksEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 5, to = 6, spec = ClearTitleIndex::class),
     ],
 )
 @TypeConverters(Converters::class)
@@ -145,4 +150,20 @@ interface ProfileDao {
 
     @Query("DELETE FROM profiles WHERE server_id = :serverId")
     suspend fun deleteAll(serverId: String)
+}
+
+/**
+ * 5 to 6 (audit de l'interface, U8): the title index is kept per profile. Its rows of the version 5
+ * were filled by whichever profile was open, so none can be trusted: they go, and each profile's index
+ * fills again in the background (the search asks the server meanwhile).
+ */
+class ClearTitleIndex : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) = STATEMENTS.forEach(db::execSQL)
+
+    // With a driver (the tests on the JVM), Room calls this one.
+    override fun onPostMigrate(connection: SQLiteConnection) = STATEMENTS.forEach(connection::execSQL)
+
+    private companion object {
+        val STATEMENTS = listOf("DELETE FROM search_titles", "DELETE FROM search_state")
+    }
 }

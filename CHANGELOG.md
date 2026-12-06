@@ -25,6 +25,7 @@ Lecteur (les deux applis, sauf mention) :
   met en pause ; laissé en arrière-plan plus de 3 minutes, le lecteur se libère et reprend où il était.
 - **L'écran peut se mettre en veille** sur « Vous êtes toujours là ? », sur une erreur ou après 5 minutes
   de pause.
+
 Relecture de sécurité de la 1.0.6 (les deux applis, sauf mention) :
 
 - **Téléphone hors de la maison** : sur un Wi-Fi inconnu, le téléphone n'envoie plus jamais sa
@@ -43,6 +44,34 @@ Relecture de sécurité de la 1.0.6 (les deux applis, sauf mention) :
   lancement (au pire, un profil à reconnecter, ou l'écran d'erreur avec « Réessayer ») ; un retour à
   une version précédente ne plante plus.
 - Publication (pour le mainteneur) : la clé de signature n'est plus jamais donnée au code construit.
+
+Relecture de l'interface de la 1.0.6 (les deux applis, sauf mention) :
+
+- **Fiches de série plus rapides**, surtout à distance : la fiche lit sa saison affichée seulement, sans
+  attendre le reste, et le bouton principal vient du serveur (« À suivre ») ; l'accueil ne relit plus
+  tout à chaque retour (au plus une fois par minute) et s'arrête quand on le quitte ; les filtres d'une
+  bibliothèque sont lus à l'ouverture de leur panneau.
+- **Tri « Aléatoire »** : chaque titre une fois, sans doublon ni absent ; le téléphone ne se ferme plus
+  en faisant défiler la grille.
+- **Spéciaux à leur place** : un épisode spécial apparaît, marqué « Spécial », dans la saison où il a
+  été diffusé (si le serveur le sait), l'enchaînement le respecte, et l'onglet « Spéciaux » est le
+  dernier.
+- **Séries à beaucoup de saisons** (TV) : les onglets défilent, chaque saison est joignable ;
+  « Marquer la saison comme vue » est sous les onglets.
+- Des épisodes qui n'ont pas pu être lus le disent, avec « Réessayer », au lieu de « Rien à lire ».
+- « Vu » et favori d'une fiche se retrouvent partout (accueil, bibliothèques, série), et un double
+  appui ne s'emmêle plus.
+- L'accueil garde une rangée qui n'a pas pu être lue et le signale (« Accueil pas à jour ») ; un film
+  fini quitte « Reprendre » même si le serveur ne le sait pas encore.
+- Recherche : un profil enfant ne voit plus, le temps que le serveur réponde, des titres d'un autre
+  profil (index des titres par profil, refait une fois après la mise à jour).
+- **« Qui regarde ? »** : chaque profil sans image a sa couleur, franche et jamais la même que celle
+  d'un autre profil de l'appareil (deux « R » se distinguent) ; l'image d'un profil posée sur le
+  serveur après sa connexion apparaît enfin.
+- Petites corrections : saut A–Z du téléphone qui finissait sur une autre lettre, heure de fin qui
+  suit l'horloge, « Monter » rapide dans la personnalisation, double OK qui ouvrait deux fiches,
+  « À suivre » vide en cas d'erreur, dossiers de plus de 200 éléments, sélection marquée vue sans
+  recharger la grille, résultats de recherche qui clignotaient pendant la mise à jour de l'index.
 
 ## 1.0.6 — 07/11/2026
 

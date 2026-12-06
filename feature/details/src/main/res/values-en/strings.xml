@@ -67,4 +67,13 @@
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
     </plurals>
+    <!-- A special in the list of a season, at the place it airs (U11). -->
+    <string name="episode_special">Special\u00A0· %1$s</string>
+    <!-- The tab of season 0, last (U11). -->
+    <string name="season_specials">Specials</string>
+    <!-- A folder holds more than the screen shows. -->
+    <plurals name="folder_first">
+        <item quantity="one">The first item; the rest in the library</item>
+        <item quantity="other">The first %d items; the rest in the library</item>
+    </plurals>
 </resources>

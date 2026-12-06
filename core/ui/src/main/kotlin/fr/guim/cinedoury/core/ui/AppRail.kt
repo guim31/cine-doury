@@ -16,6 +16,7 @@ import fr.guim.cinedoury.core.designsystem.component.RailDestination
 import fr.guim.cinedoury.core.designsystem.image.ImageSource
 import fr.guim.cinedoury.core.designsystem.image.RemoteImage
 import fr.guim.cinedoury.core.designsystem.theme.CineSizes
+import fr.guim.cinedoury.core.designsystem.theme.ProfileColors
 import fr.guim.cinedoury.core.model.Library
 import fr.guim.cinedoury.core.model.LibraryIcon
 import fr.guim.cinedoury.core.model.LibraryId
@@ -44,6 +45,8 @@ sealed interface RailTarget {
 data class RailState(
     val libraries: List<Library> = emptyList(),
     val profileName: String = "",
+    /** The colour of the avatar without a picture, among the profiles of the device (U12). */
+    val profileColor: Int? = null,
     val avatar: ImageSource? = null,
     val icons: Map<LibraryId, LibraryIcon> = emptyMap(),
 )
@@ -92,6 +95,7 @@ fun AppRail(
                         ProfileAvatar(
                             name = state.profileName,
                             size = CineSizes.icon,
+                            color = state.profileColor?.let(ProfileColors::of),
                             image = avatar?.let { source -> { RemoteImage(source, null, contentDescription = null) } },
                         )
                     },

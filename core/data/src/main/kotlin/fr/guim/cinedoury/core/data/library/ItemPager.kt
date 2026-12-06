@@ -51,8 +51,21 @@ data class PagedItems(
             copy(pages = pages.mapValues { (_, items) -> items.map { if (it.id == id) change(it) else it } })
         }
 
-    internal fun with(page: Page<MediaItem>): PagedItems =
-        copy(total = page.totalCount, pages = pages + (page.startIndex / pageSize to page.items), error = null)
+    /**
+     * The list with [page]. An item already read on another page is left out of it (audit de
+     * l'interface, U1): an item added on the server between two pages shifts the next ones, and one id
+     * twice is two cards with one key (the phone's grid stops on it). Its place stays a skeleton.
+     */
+    internal fun with(page: Page<MediaItem>): PagedItems {
+        val number = page.startIndex / pageSize
+        val elsewhere =
+            pages
+                .filterKeys { it != number }
+                .values
+                .flatMapTo(HashSet()) { items -> items.map { it.id } }
+        val items = page.items.distinctBy { it.id }.filterNot { it.id in elsewhere }
+        return copy(total = page.totalCount, pages = pages + (number to items), error = null)
+    }
 }
 
 /**

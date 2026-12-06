@@ -13,8 +13,11 @@ import fr.guim.cinedoury.core.model.ItemFilters
 import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.ItemImages
 import fr.guim.cinedoury.core.model.ItemSort
+import fr.guim.cinedoury.core.model.LibraryId
+import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.SortField
 import fr.guim.cinedoury.core.model.WatchStatus
+import fr.guim.cinedoury.core.source.LibrarySource
 import fr.guim.cinedoury.core.source.ServerAddress
 import fr.guim.cinedoury.core.source.Session
 import fr.guim.cinedoury.core.source.SourceException
@@ -30,6 +33,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /** The cache of the home and the preferences of the libraries, on an in-memory Room. */
@@ -87,6 +91,97 @@ class HomeRepositoryTest {
             source.unreachable += session.server
             assertFailsWith<SourceException.Unreachable> { repository.refresh(profile, source.open(session)) }
             assertEquals(listOf("started"), repository.rows(profile).first()["resume"]?.map { it.title })
+        }
+
+    /** [source], the latest additions of [failing] libraries failing, and every list read counted. */
+    private class Counted(
+        private val source: LibrarySource,
+        private val failing: Set<LibraryId> = emptySet(),
+    ) : LibrarySource by source {
+        val calls = mutableMapOf<String, Int>()
+
+        private fun count(name: String) {
+            calls[name] = (calls[name] ?: 0) + 1
+        }
+
+        override suspend fun resume(
+            library: LibraryId?,
+            limit: Int,
+        ) = source.resume(library, limit).also { count("resume") }
+
+        override suspend fun nextUp(
+            library: LibraryId?,
+            since: Instant?,
+            limit: Int,
+        ) = source.nextUp(library, since, limit).also { count("nextUp") }
+
+        override suspend fun latest(
+            library: LibraryId,
+            limit: Int,
+        ): List<MediaItem> {
+            count("latest")
+            if (library in failing) throw SourceException.Unreachable()
+            return source.latest(library, limit)
+        }
+    }
+
+    @Test
+    fun `the rows and the mosaic read each list once (U2)`() =
+        runTest {
+            val counted = Counted(source.open(session))
+            val written = repository.refresh(profile, counted, tonight = true)
+            // « Reprendre » of the row and of the mosaic, the latest of each library for both: once
+            // per library (« Spectacles » is excluded from the home), where the 1.0.6 read them twice.
+            // « À suivre » twice: the row reads its window of days, the mosaic all.
+            assertEquals(mapOf("resume" to 2, "latest" to 2, "nextUp" to 2), counted.calls)
+            // Every call is a list no one asked for before (SharedReads counts the distinct ones).
+            assertEquals(counted.calls, written.requests)
+            assertEquals(listOf("started"), written.rows[HomeRows.TonightKeys.RESUME]?.map { it.title })
+            assertEquals(listOf("started"), written.rows["resume"]?.map { it.title })
+            assertEquals(emptySet(), written.failed)
+        }
+
+    @Test
+    fun `a row that fails keeps the cached one, the others are written (U3)`() =
+        runTest {
+            repository.refresh(profile, source.open(session))
+            val failing = Counted(source.open(session), failing = setOf(Samples.films.id))
+            val written = repository.refresh(profile, failing)
+            assertEquals(setOf("latest:films"), written.failed)
+            val rows = repository.rows(profile).first()
+            assertEquals(listOf("new", "started"), rows["latest:films"]?.map { it.title }, "the cached row stays")
+            assertEquals(listOf("started"), rows["resume"]?.map { it.title })
+        }
+
+    @Test
+    fun `a film just finished leaves « Reprendre » though the server does not know it yet (U4)`() =
+        runTest {
+            repository.refresh(profile, source.open(session))
+            val started =
+                repository
+                    .rows(profile)
+                    .first()
+                    .getValue("resume")
+                    .single()
+            val finished =
+                checkNotNull(started.userData).copy(
+                    played = true,
+                    playbackPosition = Duration.ZERO,
+                    lastPlayed = Instant.now().plusSeconds(60),
+                )
+            // The end of playback: the cache at once, then a refresh before the last report arrived.
+            repository.updateUserData(profile, started.id, finished)
+            repository.refresh(profile, source.open(session))
+            val rows = repository.rows(profile).first()
+            assertEquals(null, rows["resume"], "no « Reprendre » left")
+            assertEquals(
+                true,
+                rows
+                    .getValue("latest:films")
+                    .single { it.id == started.id }
+                    .userData
+                    ?.played,
+            )
         }
 
     @Test

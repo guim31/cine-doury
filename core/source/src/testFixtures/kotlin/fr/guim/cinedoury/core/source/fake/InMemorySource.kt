@@ -14,6 +14,7 @@ import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.PlaybackPreferences
 import fr.guim.cinedoury.core.model.SearchText
 import fr.guim.cinedoury.core.model.ServerInfo
+import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.User
 import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.model.UserId
@@ -197,6 +198,18 @@ class InMemorySource(
         revokedTokens += session.accessToken
     }
 
+    /** What the server now says of a user (a picture set after the sign-in, U12), by user id. */
+    val usersNow: MutableMap<UserId, User> = mutableMapOf()
+
+    /** The users read by [currentUser], in order. */
+    val currentUserReads: MutableList<UserId> = mutableListOf()
+
+    override suspend fun currentUser(session: Session): User {
+        if (session.accessToken in revokedTokens) throw SourceException.Unauthorized()
+        currentUserReads += session.user.id
+        return usersNow[session.user.id] ?: session.user
+    }
+
     override fun open(session: Session): LibrarySource = InMemoryLibrary(session)
 
     override fun imageUrl(server: ServerAddress, image: ImageRef, width: Int, height: Int): String =
@@ -353,9 +366,21 @@ class InMemorySource(
                 }
         }
 
-        override suspend fun episodes(series: ItemId): List<MediaItem> {
+        override suspend fun episodes(
+            series: ItemId,
+            season: ItemId?,
+        ): List<MediaItem> {
             count("episodes")
-            return episodesOf(series)
+            return episodesOf(series).filter { season == null || it.episode?.seasonId == season }
+        }
+
+        // The rules of the 1.0.6, over every episode: what Jellyfin's resume and next up give.
+        override suspend fun seriesPlay(series: ItemId): SmartPlay? {
+            count("seriesPlay")
+            val episodes = episodesOf(series)
+            return SmartPlay.of(episodes)?.takeIf { play ->
+                play.resume || episodes.any { it.userData?.played != true }
+            }
         }
 
         override suspend fun similar(

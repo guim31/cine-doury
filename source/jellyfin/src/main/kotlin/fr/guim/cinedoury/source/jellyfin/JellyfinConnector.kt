@@ -13,6 +13,7 @@ import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.source.SourceLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -59,7 +60,7 @@ class JellyfinConnector internal constructor(
         identity: ClientIdentity,
         requestTimeout: Duration = 30.seconds,
         log: SourceLog = SourceLog.NONE,
-    ) : this(identity, requestTimeout, OkHttpClient(), Dispatchers.IO, log)
+    ) : this(identity, requestTimeout, httpClient(), Dispatchers.IO, log)
 
     private val httpOptions = HttpClientOptions(requestTimeout = requestTimeout)
 
@@ -184,6 +185,15 @@ class JellyfinConnector internal constructor(
         }
     }
 
+    override suspend fun currentUser(session: Session): User =
+        jellyfinCall(what = "current user") {
+            api(session.server, session.accessToken)
+                .userApi
+                .getCurrentUser()
+                .content
+                .toModel()
+        }
+
     override fun open(session: Session): LibrarySource =
         JellyfinLibrarySource(api = api(session.server, session.accessToken), session = session, log = log)
 
@@ -200,3 +210,16 @@ class JellyfinConnector internal constructor(
         val MINIMUM_VERSION = ServerVersion(major = 12, minor = 3, patch = 0)
     }
 }
+
+/**
+ * The client of every request to the server. OkHttp sends at most 5 requests at once to one host by
+ * default: the home (25 to 30 requests) made a details screen just opened wait behind it (audit de
+ * l'interface, U2). [MAX_REQUESTS_PER_HOST], far below what Jellyfin serves at once.
+ */
+internal fun httpClient(): OkHttpClient =
+    OkHttpClient
+        .Builder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = MAX_REQUESTS_PER_HOST })
+        .build()
+
+internal const val MAX_REQUESTS_PER_HOST = 12

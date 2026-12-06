@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * @param layout the rows as the home shows them: under the mosaic « Ce soir », « Reprendre » and
@@ -74,12 +76,22 @@ class HomeSettingsViewModel(
             }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeSettingsState())
         }
 
+    /**
+     * The layout as last edited, until Room gives it back: three « Monter » in a row moved a row once,
+     * each starting from the state before the first was written (audit de l'interface).
+     */
+    private var edited: HomeSettingsState? = null
+    private val writes = Mutex()
+
     private fun edit(change: (List<HomeRowConfig>) -> List<HomeRowConfig>) {
         val profile = profile ?: return
-        val current = state.value
+        val shown = state.value
+        val current = edited?.takeIf { it.stored != shown.stored } ?: shown
         val next = change(current.layout)
         val stored = if (current.mosaic) HomeLayouts.withoutContinue(next, current.stored) else next
-        viewModelScope.launch { home.saveLayout(profile, stored) }
+        edited = current.copy(layout = next, stored = stored)
+        // One write after the other, in the order of the presses.
+        viewModelScope.launch { writes.withLock { home.saveLayout(profile, stored) } }
     }
 
     fun moveUp(id: String) = edit { HomeLayouts.moveUp(it, id) }
@@ -102,7 +114,8 @@ class HomeSettingsViewModel(
 
     fun reset() {
         val profile = profile ?: return
-        viewModelScope.launch { home.resetLayout(profile) }
+        edited = null
+        viewModelScope.launch { writes.withLock { home.resetLayout(profile) } }
     }
 
     fun setShownInRail(

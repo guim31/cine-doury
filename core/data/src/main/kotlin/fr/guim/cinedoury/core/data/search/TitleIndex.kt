@@ -31,38 +31,50 @@ class TitleIndex(
 ) {
     private val mutex = Mutex()
 
+    /**
+     * Fills the index of the profile of [source] (U8: per profile, what its rights let it see):
+     * [serverId] and the user of the session.
+     */
     suspend fun sync(
         serverId: String,
         source: LibrarySource,
         libraries: List<Library>,
         whole: Boolean = false,
     ) = mutex.withLock {
+        val owner = Owner(serverId, source.session.user.id.value)
         val indexed = libraries.filter { it.kind in LibraryIndex.INDEXED_KINDS }
         val keep = indexed.map { it.id.value }
-        dao.dropLibrariesExcept(serverId, keep)
-        dao.dropStatesExcept(serverId, keep)
-        indexed.forEach { syncLibrary(serverId, source, it.id, whole) }
+        dao.dropLibrariesExcept(serverId, owner.userId, keep)
+        dao.dropStatesExcept(serverId, owner.userId, keep)
+        indexed.forEach { syncLibrary(owner, source, it.id, whole) }
     }
 
+    /** Whose index: a server, one of its profiles. */
+    private data class Owner(
+        val serverId: String,
+        val userId: String,
+    )
+
     private suspend fun syncLibrary(
-        serverId: String,
+        owner: Owner,
         source: LibrarySource,
         library: LibraryId,
         whole: Boolean,
     ) {
+        val (serverId, userId) = owner
         val started = clock.millis()
-        val state = dao.state(serverId, library.value)
+        val state = dao.state(serverId, userId, library.value)
         val full = whole || state == null || started - state.fullSyncAt > LibraryIndex.FULL_EVERY.inWholeMilliseconds
         val since = if (full) null else Instant.ofEpochMilli(state.syncedAt - LibraryIndex.MARGIN.inWholeMilliseconds)
-        read(serverId, source, library, since, started)
+        read(owner, source, library, since, started)
         if (full) {
-            dao.dropUnseen(serverId, library.value, started)
-        } else if (total(source, library) != dao.count(serverId, library.value)) {
-            read(serverId, source, library, changedSince = null, started)
-            dao.dropUnseen(serverId, library.value, started)
+            dao.dropUnseen(serverId, userId, library.value, started)
+        } else if (total(source, library) != dao.count(serverId, userId, library.value)) {
+            read(owner, source, library, changedSince = null, started)
+            dao.dropUnseen(serverId, userId, library.value, started)
         }
         val fullAt = if (full) clock.millis() else state.fullSyncAt
-        dao.saveState(SearchStateEntity(serverId, library.value, syncedAt = started, fullSyncAt = fullAt))
+        dao.saveState(SearchStateEntity(serverId, userId, library.value, syncedAt = started, fullSyncAt = fullAt))
     }
 
     private suspend fun total(
@@ -71,7 +83,7 @@ class TitleIndex(
     ): Int = source.titles(library, changedSince = null, PageRequest(limit = 1)).totalCount
 
     private suspend fun read(
-        serverId: String,
+        owner: Owner,
         source: LibrarySource,
         library: LibraryId,
         changedSince: Instant?,
@@ -80,7 +92,11 @@ class TitleIndex(
         var start: Int? = 0
         while (start != null) {
             val page = source.titles(library, changedSince, PageRequest(start, pageSize))
-            dao.upsert(page.items.filter { it.kind in KINDS }.map { it.toTitleEntity(serverId, library, seenAt) })
+            dao.upsert(
+                page.items
+                    .filter { it.kind in KINDS }
+                    .map { it.toTitleEntity(owner.serverId, owner.userId, library, seenAt) },
+            )
             start = page.nextStartIndex
         }
     }
@@ -94,10 +110,12 @@ class TitleIndex(
 
 internal fun MediaItem.toTitleEntity(
     serverId: String,
+    userId: String,
     library: LibraryId,
     seenAt: Long,
 ) = SearchTitleEntity(
     serverId = serverId,
+    userId = userId,
     itemId = id.value,
     libraryId = library.value,
     kind = kind.name,

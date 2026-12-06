@@ -20,10 +20,12 @@ fun HomeRepository.railState(
         libraries(profile),
         railHidden(profile),
         icons.chosen(profile.serverId),
-    ) { libraries, hidden, chosen ->
+        sessions.profileColor(active.profile.user.id.value),
+    ) { libraries, hidden, chosen, color ->
         RailState(
             libraries = libraries.libraries.filterNot { it.id in hidden },
             profileName = active.profile.user.name,
+            profileColor = color,
             avatar = avatar,
             icons = chosen,
         )

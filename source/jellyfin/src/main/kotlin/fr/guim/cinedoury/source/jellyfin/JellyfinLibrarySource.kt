@@ -13,6 +13,7 @@ import fr.guim.cinedoury.core.model.NamedId
 import fr.guim.cinedoury.core.model.Page
 import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.PlaybackPreferences
+import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.SubtitleMode
 import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.source.LibrarySource
@@ -258,19 +259,67 @@ internal class JellyfinLibrarySource(
                 .map { it.toMediaItem() }
         }
 
-    override suspend fun episodes(series: ItemId): List<MediaItem> =
+    override suspend fun episodes(
+        series: ItemId,
+        season: ItemId?,
+    ): List<MediaItem> =
         jellyfinCall(what = "episodes of ${series.value}") {
             api.showApi
                 .getEpisodes(
                     seriesId = series.value.toJellyfinUuid(),
                     userId = userId,
-                    fields = LIST_FIELDS,
+                    // With a season, the server adds the specials that air within it, at their place.
+                    seasonId = season?.value?.toJellyfinUuid(),
+                    // Where each special airs (U11): without it, `AirsBeforeSeasonNumber` stays empty.
+                    fields = LIST_FIELDS + ItemFields.SPECIAL_EPISODE_NUMBERS,
                     enableImages = true,
                     imageTypeLimit = 1,
                     enableImageTypes = IMAGE_TYPES,
                     enableUserData = true,
                 ).content.items
                 .map { it.toMediaItem() }
+        }
+
+    override suspend fun seriesPlay(series: ItemId): SmartPlay? =
+        jellyfinCall(what = "next episode of ${series.value}") {
+            val id = series.value.toJellyfinUuid()
+            coroutineScope {
+                val started =
+                    async {
+                        api.libraryApi
+                            .getResumeItems(
+                                userId = userId,
+                                parentId = id,
+                                limit = 1,
+                                mediaTypes = listOf(MediaType.VIDEO),
+                                fields = LIST_FIELDS,
+                                enableUserData = true,
+                                enableImageTypes = IMAGE_TYPES,
+                                imageTypeLimit = 1,
+                                enableTotalRecordCount = false,
+                            ).content.items
+                            .firstOrNull()
+                    }
+                val next =
+                    async {
+                        api.showApi
+                            .getNextUp(
+                                userId = userId,
+                                seriesId = id,
+                                limit = 1,
+                                fields = LIST_FIELDS,
+                                enableUserData = true,
+                                enableImageTypes = IMAGE_TYPES,
+                                imageTypeLimit = 1,
+                                enableTotalRecordCount = false,
+                                enableResumable = false,
+                                enableRewatching = false,
+                            ).content.items
+                            .firstOrNull()
+                    }
+                started.await()?.let { SmartPlay(it.toMediaItem(), resume = true) }
+                    ?: next.await()?.let { SmartPlay(it.toMediaItem(), resume = false) }
+            }
         }
 
     override suspend fun similar(
@@ -404,7 +453,17 @@ internal class JellyfinLibrarySource(
             data.content.toModel()
         }
 
+    /**
+     * The preferences of the profile, read once for the session (U2): each details screen asked for
+     * `/Users/Me` before its episodes. They change in the settings of the app, which write them here.
+     */
+    @Volatile
+    private var preferences: PlaybackPreferences? = null
+
     override suspend fun playbackPreferences(): PlaybackPreferences =
+        preferences ?: readPlaybackPreferences().also { preferences = it }
+
+    private suspend fun readPlaybackPreferences(): PlaybackPreferences =
         jellyfinCall(what = "user configuration") {
             val configuration =
                 api.userApi
@@ -426,6 +485,7 @@ internal class JellyfinLibrarySource(
         }
 
     override suspend fun setPlaybackPreferences(preferences: PlaybackPreferences) {
+        this.preferences = null
         jellyfinCall(what = "user configuration") {
             val configuration =
                 checkNotNull(
@@ -449,6 +509,7 @@ internal class JellyfinLibrarySource(
                     playDefaultAudioTrack = preferences.playDefaultAudio,
                 ),
             )
+            this.preferences = preferences
         }
     }
 

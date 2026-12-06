@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -270,6 +271,7 @@ private fun filterEntries(
 ): List<PanelEntry> {
     val filters = state.browse.filters
     val options = state.options ?: FilterOptions()
+    LaunchedEffect(Unit) { actions.needOptions() }
     if (category == null) {
         return FilterCategory.entries.map { entry ->
             PanelEntry(

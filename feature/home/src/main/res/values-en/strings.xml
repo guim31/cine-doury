@@ -52,4 +52,6 @@
         <item quantity="one">Not watched for %d month</item>
         <item quantity="other">Not watched for %d months</item>
     </plurals>
+    <!-- Some rows of the home could not be read; the cached ones stay (U3). -->
+    <string name="home_stale">Home not up to date</string>
 </resources>

@@ -173,6 +173,9 @@ class J3NavigationTest {
         press(Key.DirectionRight)
         press(Key.DirectionCenter)
         assertEquals(listOf(ItemId("Les Marées-s2")), recorder.seasons)
+        // « Marquer la saison comme vue » on its own line under the tabs (U6), then the episodes.
+        press(Key.DirectionDown)
+        focusable(DetailsPreview.SEASON_WATCHED).assertIsFocused()
         press(Key.DirectionDown)
         focusable(DetailsPreview.episode(0)).assertIsFocused()
         press(Key.DirectionCenter)

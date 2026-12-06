@@ -16,9 +16,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -44,6 +46,8 @@ import fr.guim.cinedoury.core.designsystem.mobile.MobileTextField
 import fr.guim.cinedoury.core.designsystem.theme.CineSpacing
 import fr.guim.cinedoury.core.designsystem.theme.CineTheme
 import fr.guim.cinedoury.core.designsystem.theme.MobileSizes
+import fr.guim.cinedoury.core.designsystem.theme.ProfileColors
+import fr.guim.cinedoury.core.model.ProfileColorSlots
 import fr.guim.cinedoury.core.source.ServerAddress
 import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.ui.CollectEvents
@@ -396,9 +400,13 @@ fun MobileProfilesScreen(
                     verticalArrangement = Arrangement.spacedBy(CineSpacing.m),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    // Two profiles never share a colour (U12): « R » and « R » side by side differ.
+                    val colors =
+                        remember(state.profiles) { ProfileColorSlots.assign(state.profiles.map { it.user.id.value }) }
                     state.profiles.forEach { profile ->
                         ProfileTile(
                             name = profile.user.name,
+                            color = colors[profile.user.id.value]?.let(ProfileColors::of),
                             caption = stringResource(R.string.profiles_to_sign_in).takeUnless { profile.isSignedIn },
                             locked = profile.hasPin,
                             imageUrl = avatarUrl(profile),
@@ -424,6 +432,7 @@ fun MobileProfilesScreen(
 @Composable
 private fun ProfileTile(
     name: String,
+    color: Color?,
     caption: String?,
     locked: Boolean,
     imageUrl: String?,
@@ -441,6 +450,7 @@ private fun ProfileTile(
             MobileAvatar(
                 name = name,
                 size = MobileSizes.avatarLarge,
+                color = color,
                 image =
                     imageUrl?.let { url ->
                         {

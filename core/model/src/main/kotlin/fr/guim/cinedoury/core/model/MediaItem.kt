@@ -113,7 +113,20 @@ data class EpisodeInfo(
     val seasonId: ItemId?,
     val seasonNumber: Int?,
     val episodeNumber: Int?,
-)
+    /**
+     * Where a special (season 0) airs (U11): before the season [airsBeforeSeason], before its episode
+     * [airsBeforeEpisode], or after the season [airsAfterSeason]. The server places it with them.
+     */
+    val airsBeforeSeason: Int? = null,
+    val airsAfterSeason: Int? = null,
+    val airsBeforeEpisode: Int? = null,
+) {
+    /** A special: season 0. */
+    val special: Boolean get() = seasonNumber == 0
+
+    /** The season a special airs within, if the server says (U11); null for any other episode. */
+    val airsWithin: Int? get() = if (special) airsBeforeSeason ?: airsAfterSeason else null
+}
 
 /** What the current user did with an item. */
 data class UserData(

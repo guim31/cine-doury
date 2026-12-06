@@ -12,6 +12,7 @@ import fr.guim.cinedoury.core.model.UserId
 import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.ServerAddress
 import fr.guim.cinedoury.core.source.Session
+import fr.guim.cinedoury.core.source.SourceException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -65,6 +66,35 @@ class ProfileRepository(
                     dao.upsert(profile.copy(isPublic = false))
                 }
             }
+    }
+
+    /**
+     * Brings the name and the picture of each profile signed in on [serverId] up to date, each read
+     * by [read] with its own token (U12): `/Users/Public` does not list a hidden user, the usual case,
+     * so its picture stayed the one of its sign-in. A profile whose token the server refuses, or that
+     * cannot be read, keeps what it had and stays signed in; nothing else changes (not « last used »).
+     */
+    suspend fun refreshSignedIn(
+        serverId: String,
+        address: ServerAddress,
+        read: suspend (Session) -> User,
+    ) {
+        dao.all(serverId).filter { it.encryptedToken != null }.forEach { entity ->
+            val token = entity.encryptedToken?.let { withContext(Dispatchers.Default) { cipher.decrypt(it) } }
+            token ?: return@forEach
+            val user =
+                try {
+                    read(Session(server = address, serverId = serverId, user = entity.toUser(), accessToken = token))
+                } catch (error: SourceException) {
+                    FailureLog.warn("Profile ${entity.userId}: not read again (${error.javaClass.simpleName})")
+                    return@forEach
+                }
+            // Read again: a sign-out or a PIN may have changed the row meanwhile.
+            val current = dao.get(serverId, entity.userId) ?: return@forEach
+            dao.upsert(
+                current.copy(name = user.name, isAdministrator = user.isAdministrator, imageTag = user.image?.tag),
+            )
+        }
     }
 
     /** Keeps the token of [session], encrypted, and marks the profile as just used. */

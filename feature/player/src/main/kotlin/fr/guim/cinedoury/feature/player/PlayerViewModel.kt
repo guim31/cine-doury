@@ -480,7 +480,7 @@ class PlayerViewModel(
 
     /**
      * The episodes before and after this one, in the order of the series, from a season to the next;
-     * the specials only around a special.
+     * the specials only around a special, or where the server places them in a season (U11).
      */
     private suspend fun loadNeighbours(
         source: LibrarySource,
@@ -490,7 +490,7 @@ class PlayerViewModel(
         val series = item.episode?.seriesId ?: return
         val episodes = optional { source.episodes(series) }.orEmpty()
         val special = item.episode?.seasonNumber == 0
-        val list = episodes.filter { special || it.episode?.seasonNumber != 0 }
+        val list = episodes.filter { special || it.episode?.seasonNumber != 0 || it.episode?.airsWithin != null }
         val index = list.indexOfFirst { it.id == item.id }
         if (index < 0) return
         local.update { it.copy(previous = list.getOrNull(index - 1), next = list.getOrNull(index + 1)) }

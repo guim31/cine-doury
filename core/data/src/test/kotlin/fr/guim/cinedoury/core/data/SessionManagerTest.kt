@@ -155,6 +155,35 @@ class SessionManagerTest {
         }
 
     @Test
+    fun `a hidden profile signed in gets its new picture, a profile with an expired token stays (U12)`() =
+        runTest {
+            sessions.addServer(address)
+            sessions.refreshProfiles()
+            val invite = sessions.signIn(Credentials.Password("invite", "x"))
+            val admin = sessions.signIn(Credentials.Password("admin", "secret"))
+            // A picture set on the server after the sign-in; « invite » is not in /Users/Public.
+            val picture = ImageRef(ItemId(invite.user.id.value), ImageType.Primary, "new-tag")
+            source.usersNow[invite.user.id] = invite.user.copy(name = "Invité", image = picture)
+            // The token of « admin » expired: read refused, the profile kept as it was.
+            source.revokedTokens +=
+                sessions.active.value!!
+                    .session.accessToken
+            sessions.refreshProfiles()
+            sessions.refreshSignedInProfiles()
+            val profiles = sessions.profiles().first().associateBy { it.user.id }
+            assertEquals(
+                "new-tag",
+                profiles
+                    .getValue(invite.user.id)
+                    .user.image
+                    ?.tag,
+            )
+            assertEquals("Invité", profiles.getValue(invite.user.id).user.name)
+            assertTrue(profiles.getValue(admin.user.id).isSignedIn, "an expired token signs nobody out here")
+            assertEquals("admin", profiles.getValue(admin.user.id).user.name)
+        }
+
+    @Test
     fun `two profiles stay signed in, each with its own token, encrypted`() =
         runTest {
             sessions.addServer(address)

@@ -11,6 +11,7 @@ import fr.guim.cinedoury.core.data.index.LibraryIndex
 import fr.guim.cinedoury.core.data.manage.ChangeKind
 import fr.guim.cinedoury.core.data.manage.ItemChange
 import fr.guim.cinedoury.core.data.manage.ManageUpdates
+import fr.guim.cinedoury.core.data.quick.QuickActions
 import fr.guim.cinedoury.core.data.tracks.SeriesTracksRepository
 import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.ItemKind
@@ -20,6 +21,8 @@ import fr.guim.cinedoury.core.model.MediaSource
 import fr.guim.cinedoury.core.model.MetadataRefresh
 import fr.guim.cinedoury.core.model.PlaybackPreferences
 import fr.guim.cinedoury.core.model.PlaybackRequest
+import fr.guim.cinedoury.core.model.QuickOption
+import fr.guim.cinedoury.core.model.QuickOptions
 import fr.guim.cinedoury.core.model.SeriesTracks
 import fr.guim.cinedoury.core.model.SmartPlay
 import fr.guim.cinedoury.core.model.TechBadge
@@ -35,6 +38,7 @@ import fr.guim.cinedoury.core.ui.Events
 import fr.guim.cinedoury.feature.manage.Deletion
 import fr.guim.cinedoury.feature.manage.ItemManager
 import fr.guim.cinedoury.feature.manage.ManageNotice
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.time.Duration
 
@@ -65,8 +70,12 @@ sealed interface Trailer {
  *
  * @param loaded the server answered with the whole item.
  * @param badges from the local index at once, then from the media sources.
- * @param episodes every episode of a series, in order; null while read.
- * @param season the season shown; null for a series flattened to its single season.
+ * @param seasons the seasons of a series, the specials last (U11).
+ * @param episodes the episodes of the season shown, in the server's order (the specials that air
+ * within it at their place, U11); null while read, or when they could not be read ([episodesError]).
+ * @param season the season shown.
+ * @param episodesError the seasons or episodes of a series could not be read: the block says so,
+ * with « Réessayer » (U7), instead of « Rien à lire ».
  * @param series the series of an episode, for « Aller à la série ».
  * @param saga the collection of a film and its films in release order; for a collection, itself.
  * @param children what a folder holds, once read (fiches vides); null for anything else.
@@ -84,11 +93,14 @@ data class DetailsState(
     val seasons: List<MediaItem> = emptyList(),
     val episodes: List<MediaItem>? = null,
     val season: ItemId? = null,
+    val episodesError: SourceException? = null,
     val smartPlay: SmartPlay? = null,
     val series: MediaItem? = null,
     val saga: MediaItem? = null,
     val sagaItems: List<MediaItem> = emptyList(),
     val children: List<MediaItem>? = null,
+    /** The folder holds more than [children]: the screen says it shows the first ones. */
+    val childrenCut: Boolean = false,
     val similar: List<MediaItem> = emptyList(),
     val filmography: List<MediaItem> = emptyList(),
     val trailer: Trailer? = null,
@@ -110,9 +122,8 @@ data class DetailsState(
     /** A series with one season shows its episodes without tabs (`FONCTIONNALITES.md` § 4). */
     val flattened: Boolean get() = seasons.size <= 1
 
-    /** The episodes of the season shown. */
-    val shownEpisodes: List<MediaItem>
-        get() = episodes.orEmpty().filter { flattened || it.episode?.seasonId == season }
+    /** The episodes of the season shown (only that season is read, U2). */
+    val shownEpisodes: List<MediaItem> get() = episodes.orEmpty()
 
     val playable: Boolean get() = item.kind in PLAYABLE
 
@@ -126,9 +137,14 @@ data class DetailsState(
             loaded &&
                 when (item.kind) {
                     ItemKind.Movie, ItemKind.Episode, ItemKind.Video, ItemKind.Person -> false
-                    ItemKind.Series -> episodes?.isEmpty() == true
+
+                    // Known empty: read, without failure, and the server has no episode to play.
+                    ItemKind.Series -> episodes?.isEmpty() == true && smartPlay == null && episodesError == null
+
                     ItemKind.Collection -> saga != null && sagaItems.isEmpty()
+
                     ItemKind.Folder, ItemKind.Other -> children?.isEmpty() == true
+
                     ItemKind.Season -> true
                 }
 
@@ -191,6 +207,7 @@ class DetailsViewModel(
     manageUpdates: ManageUpdates? = null,
     season: ItemId? = null,
     private val tracks: SeriesTracksRepository? = null,
+    private val quick: QuickActions? = null,
 ) : ViewModel(),
     DetailsActions {
     private val active: ActiveSession? = sessions.active.value
@@ -227,12 +244,22 @@ class DetailsViewModel(
 
     private var noticeJob: Job? = null
 
+    // Before `init`, which starts the series: declared after it, they would be set back to null.
+    private var seriesJob: Job? = null
+    private var seasonJob: Job? = null
+
+    /** The episodes of each season read on this screen: a tab chosen again shows them at once. */
+    private val seasonEpisodes = mutableMapOf<ItemId, List<MediaItem>>()
+
     init {
         viewModelScope.launch {
             val serverId = active?.profile?.serverId ?: return@launch
-            val summary = index.summary(serverId, opened) ?: return@launch
+            // A series merges all its episodes: off the main thread, the screen is opening (U2).
+            val summary = withContext(Dispatchers.Default) { index.summary(serverId, opened) } ?: return@launch
             local.update { if (it.badges.isEmpty()) it.copy(badges = summary.badges(language())) else it }
         }
+        // The episodes of a series do not wait for the item, nor for the preferences (U2).
+        if (opened.kind == ItemKind.Series) startSeries(opened.id)
         load()
         if (manager != null) {
             viewModelScope.launch {
@@ -245,22 +272,13 @@ class DetailsViewModel(
         viewModelScope.launch {
             updates.updates.collect { (id, data) ->
                 val before = local.value
-                local.update { state ->
-                    val changed = state.withUserData(id) { data }
-                    if (changed.item.kind == ItemKind.Series) {
-                        changed.copy(smartPlay = SmartPlay.of(changed.episodes.orEmpty()))
-                    } else {
-                        changed
-                    }
-                }
-                // A season or the series marked from the menu of a card (essai réel 5): its episodes too.
-                val series = before.item.takeIf { it.kind == ItemKind.Series }
+                local.update { state -> state.withUserData(id) { data }.withPlayAfter(id, data) }
+                seasonEpisodes.replaceAll { _, list -> list.map { if (it.id == id) it.copy(userData = data) else it } }
+                val series = before.item.takeIf { it.kind == ItemKind.Series } ?: return@collect
+                // A season or the series marked (here, or from the menu of a card): the season shown
+                // and the main button are read again; a later change of the same kind replaces it.
                 val whole = id == before.item.id || before.seasons.any { it.id == id }
-                if (series != null &&
-                    whole
-                ) {
-                    active?.library?.let { source -> guarded { loadEpisodes(source, series.id) } }
-                }
+                if (whole) reloadSeries(series.id)
             }
         }
     }
@@ -314,10 +332,12 @@ class DetailsViewModel(
         item: MediaItem,
     ): MediaItem {
         if (item.kind != ItemKind.Folder && item.kind != ItemKind.Other) return item
-        val children = source.children(item.id, CHILDREN)
+        // One more than shown: whether the folder holds more is said, not hidden.
+        val read = source.children(item.id, CHILDREN + 1)
+        val children = read.take(CHILDREN)
         val video = children.singleOrNull()?.takeIf { it.kind in DetailsState.PLAYABLE }
         if (video != null) return source.item(video.id)
-        local.update { it.copy(children = children) }
+        local.update { it.copy(children = children, childrenCut = read.size > CHILDREN) }
         return item
     }
 
@@ -328,7 +348,8 @@ class DetailsViewModel(
     ) = coroutineScope {
         when (item.kind) {
             ItemKind.Series -> {
-                launch { loadEpisodes(source, item.id) }
+                // Started with the screen; here for a series reached otherwise (a folder that held it).
+                if (seriesJob == null) startSeries(item.id)
                 launch { similar(source, item) }
                 launch { trailer(source, item) }
             }
@@ -370,25 +391,95 @@ class DetailsViewModel(
         }
     }
 
-    private suspend fun loadEpisodes(
+    /**
+     * Reads what a series shows under its hero (U2): its seasons and its main button
+     * ([LibrarySource.seriesPlay]) together, then the episodes of the season shown only. The 1.0.6
+     * waited for the item and the preferences of the profile, then read every episode of every season,
+     * with synopsis and pictures: hundreds of them for an anime.
+     */
+    private fun startSeries(series: ItemId) {
+        val source = active?.library ?: return
+        seriesJob?.cancel()
+        seriesJob = viewModelScope.launch { guarded { readSeries(source, series) } }
+    }
+
+    private suspend fun readSeries(
         source: LibrarySource,
         series: ItemId,
     ) = coroutineScope {
-        val seasons = async { optional { source.seasons(series) }.orEmpty() }
-        val episodes = optional { source.episodes(series) }.orEmpty()
-        val play = SmartPlay.of(episodes)
-        local.update { state ->
-            val list =
-                seasons.await().filter {
-                    it.episode?.seasonNumber != 0 ||
-                        episodes.all { e -> e.episode?.seasonNumber == 0 }
+        local.update { it.copy(episodesError = null) }
+        // A season asked for (« Aller à la saison », a season card): its episodes right away.
+        val preset = local.value.season
+        val early = preset?.let { async { failing { source.episodes(series, it) } } }
+        val seasons = async { failing { source.seasons(series) } }
+        val play = async { failing { source.seriesPlay(series) } }
+        val list =
+            seasons
+                .await()
+                .getOrElse {
+                    failed(it)
+                    return@coroutineScope
+                }.specialsLast()
+        val smart = play.await().getOrNull()
+        val shown =
+            preset?.takeIf { id -> list.any { it.id == id } }
+                ?: smart?.episode?.seasonShown(list)
+                ?: list.firstOrNull { it.episode?.special != true }?.id
+                ?: list.firstOrNull()?.id
+        local.update { it.copy(seasons = list, season = shown, smartPlay = smart) }
+        val episodes =
+            (if (shown == preset && early != null) early.await() else failing { source.episodes(series, shown) })
+                .getOrElse {
+                    failed(it)
+                    return@coroutineScope
                 }
-            val shown =
-                state.season?.takeIf { id -> list.any { it.id == id } } ?: play?.episode?.episode?.seasonId
-                    ?: list.firstOrNull()?.id
-            state.copy(seasons = list, episodes = episodes, smartPlay = play, season = shown)
-        }
+        shown?.let { seasonEpisodes[it] = episodes }
+        local.update { state -> if (state.season == shown) state.copy(episodes = episodes) else state }
+        if (smart == null) firstEpisodeButton(source, series, list, shown, episodes)
     }
+
+    /**
+     * Nothing next on the server, the series is watched: the main button plays its first episode (as
+     * in 1.0.6), that of the first season, read if it is not the one shown.
+     */
+    private suspend fun firstEpisodeButton(
+        source: LibrarySource,
+        series: ItemId,
+        seasons: List<MediaItem>,
+        shown: ItemId?,
+        episodes: List<MediaItem>,
+    ) {
+        val first = seasons.firstOrNull { it.episode?.special != true }?.id ?: shown
+        val firstEpisodes =
+            if (first == shown) {
+                episodes
+            } else {
+                failing { source.episodes(series, first) }.getOrNull()?.also { read ->
+                    first?.let { seasonEpisodes[it] = read }
+                }
+            }
+        local.update { it.copy(smartPlay = it.smartPlay ?: firstEpisodes?.let(::firstOf)) }
+    }
+
+    /** The series changed on the server (a season marked): its seasons, button and shown season again. */
+    private fun reloadSeries(series: ItemId) {
+        seasonEpisodes.clear()
+        startSeries(series)
+    }
+
+    private fun failed(error: Throwable) {
+        local.update { it.copy(episodesError = error as? SourceException) }
+    }
+
+    /** A part of a series that may fail: its failure kept for the block (U7), never a silent « nothing ». */
+    private suspend fun <T> failing(block: suspend () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (error: SourceException.Unauthorized) {
+            throw error
+        } catch (error: SourceException) {
+            Result.failure(error)
+        }
 
     private suspend fun saga(
         source: LibrarySource,
@@ -419,47 +510,94 @@ class DetailsViewModel(
         local.update { it.copy(trailer = trailer) }
     }
 
+    /** « Réessayer »: the item if it failed, the seasons and episodes of a series if they did (U7). */
     override fun retry() {
-        local.update { it.copy(error = null) }
-        load()
+        val state = local.value
+        if (state.error != null || !state.loaded) {
+            local.update { it.copy(error = null) }
+            load()
+        }
+        if (state.item.kind == ItemKind.Series && (state.episodesError != null || state.seasons.isEmpty())) {
+            startSeries(state.item.id)
+        }
     }
 
     /**
-     * Watched or not: on screen at once, then on the server. A season or a series changes its
-     * episodes; the list is read again once the server has answered.
+     * Watched or not, through [QuickActions] (U5): on screen at once, then on the server, and on every
+     * screen and in the cache of the home, as from the menu of a card; a second press waits for the
+     * first. A season or a series: its episodes and the main button are read again once it answered.
      */
     override fun toggleWatched(item: MediaItem) {
-        val source = active?.library ?: return
-        val played = item.userData?.played != true
-        local.update {
-            it.withUserData(
-                item.id,
-            ) { data -> data.copy(played = played, playbackPosition = Duration.ZERO) }
-        }
-        viewModelScope.launch {
-            guarded {
-                val data = source.setPlayed(item.id, played)
-                local.update { it.withUserData(item.id) { data } }
-                val series = local.value.item.takeIf { it.kind == ItemKind.Series }
-                if (series != null) loadEpisodes(source, series.id)
-            }
+        val played = currentData(item.id)?.played == true
+        change(item, if (played) QuickOption.MarkUnwatched else QuickOption.MarkWatched) { source ->
+            source.setPlayed(item.id, !played)
         }
     }
 
     override fun toggleFavorite() {
-        val source = active?.library ?: return
         val item = local.value.item
-        val favorite = item.userData?.isFavorite != true
-        local.update { it.withUserData(item.id) { data -> data.copy(isFavorite = favorite) } }
-        viewModelScope.launch {
-            guarded {
-                val data = source.setFavorite(item.id, favorite)
-                local.update { it.withUserData(item.id) { data } }
-            }
+        val favorite = item.userData?.isFavorite == true
+        change(item, if (favorite) QuickOption.RemoveFavorite else QuickOption.AddFavorite) { source ->
+            source.setFavorite(item.id, !favorite)
         }
     }
 
-    override fun selectSeason(season: ItemId) = local.update { it.copy(season = season) }
+    /** What this screen shows of [id] now: the item, one of its episodes or seasons. */
+    private fun currentData(id: ItemId): UserData? {
+        val state = local.value
+        return (listOf(state.item) + state.episodes.orEmpty() + state.seasons).firstOrNull { it.id == id }?.userData
+    }
+
+    private fun change(
+        item: MediaItem,
+        option: QuickOption,
+        ask: suspend (LibrarySource) -> UserData,
+    ) {
+        val shown =
+            local.value.let { state ->
+                (state.episodes.orEmpty() + state.seasons).firstOrNull { it.id == item.id }
+            }
+        val current = (shown ?: item).copy(userData = currentData(item.id) ?: item.userData)
+        quick?.let {
+            it.apply(current, option)
+            return
+        }
+        // Without the actions of the app (a test of the screen alone): here only.
+        val source = active?.library ?: return
+        val expected = QuickOptions.expected(option, current.userData ?: UserData(false, Duration.ZERO, 0, false))
+        updates.publish(item.id, expected)
+        viewModelScope.launch { guarded { updates.publish(item.id, ask(source)) } }
+    }
+
+    /** Another tab: its episodes from this screen's memory, else read (only that season, U2). */
+    override fun selectSeason(season: ItemId) {
+        val known = seasonEpisodes[season]
+        local.update { it.copy(season = season, episodes = known, episodesError = null) }
+        if (known != null) return
+        val source = active?.library ?: return
+        val series =
+            local.value.item
+                .takeIf { it.kind == ItemKind.Series }
+                ?.id ?: return
+        seasonJob?.cancel()
+        seasonJob =
+            viewModelScope.launch {
+                guarded {
+                    val read = failing { source.episodes(series, season) }
+                    read.getOrNull()?.let { seasonEpisodes[season] = it }
+                    local.update { state ->
+                        if (state.season != season) {
+                            state
+                        } else {
+                            state.copy(
+                                episodes = read.getOrNull(),
+                                episodesError = read.exceptionOrNull() as SourceException?,
+                            )
+                        }
+                    }
+                }
+            }
+    }
 
     override fun selectVersion(sourceId: String) {
         val source =
@@ -672,5 +810,58 @@ private fun DetailsState.withUserData(
         item = item.changed(),
         episodes = episodes?.map { it.changed() },
         seasons = seasons.map { it.changed() },
+        smartPlay = smartPlay?.let { it.copy(episode = it.episode.changed()) },
     )
+}
+
+/** The specials last (U11): Jellyfin lists them first, as season 0. */
+internal fun List<MediaItem>.specialsLast(): List<MediaItem> = sortedBy { it.episode?.special == true }
+
+/**
+ * The tab of [this] episode, the main button of a series: its season; for a special that airs within a
+ * season (U11), that season, where the server places it.
+ */
+internal fun MediaItem.seasonShown(seasons: List<MediaItem>): ItemId? {
+    val info = episode ?: return null
+    val within = info.airsWithin?.let { number -> seasons.firstOrNull { it.episode?.seasonNumber == number }?.id }
+    return within ?: info.seasonId?.takeIf { id -> seasons.any { it.id == id } }
+}
+
+/** The first episode to play of a season read, when the server has nothing next: not a special. */
+private fun firstOf(episodes: List<MediaItem>): SmartPlay? =
+    (episodes.firstOrNull { it.episode?.special != true } ?: episodes.firstOrNull())?.let {
+        SmartPlay(
+            it,
+            resume = false,
+        )
+    }
+
+/**
+ * The main button of a series after [id] changed to [data] (back from the player, « vu »), at once,
+ * before the server knows it (U2, U4): an episode started is resumed; the episode of the button
+ * finished, the next one of the season shown, if any. A season or the series are read again.
+ */
+internal fun DetailsState.withPlayAfter(
+    id: ItemId,
+    data: UserData,
+): DetailsState {
+    if (item.kind != ItemKind.Series) return this
+    val changed = episodes.orEmpty().firstOrNull { it.id == id } ?: smartPlay?.episode?.takeIf { it.id == id }
+    changed ?: return this
+    val episode = changed.copy(userData = data)
+    return when {
+        !data.played && data.playbackPosition.isPositive() -> {
+            copy(smartPlay = SmartPlay(episode, resume = true))
+        }
+
+        data.played && smartPlay?.episode?.id == id -> {
+            val list = episodes.orEmpty()
+            val next = list.drop(list.indexOfFirst { it.id == id } + 1).firstOrNull { it.userData?.played != true }
+            if (next != null) copy(smartPlay = SmartPlay(next, resume = false)) else this
+        }
+
+        else -> {
+            this
+        }
+    }
 }

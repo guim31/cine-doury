@@ -36,6 +36,7 @@ son domaine :
 | Pistes, icône et son (06/11/2026, usage réel de la 1.0.5) : W, l'audio et les sous-titres choisis à la main suivent la série (par langue et nature, par profil, sur l'appareil) ; X, « Épisode précédent » cassé sur la Shield (déplacement relatif après une fermeture, lu autrement par Android 11) ; Y, son qui continuait après avoir quitté une vidéo (lecteur refait par l'écran sortant, lecture lancée sans écran) | en revue (§ 4.32 ; captures dans `docs/screenshots/pistes-icone-son/`) | — |
 | Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.34) | — |
 | Relecture de sécurité de la 1.0.6 (06/12/2026) : S1, le téléphone n'envoie jamais son jeton en clair à une adresse locale non prouvée (https seulement quand il existe, « Adresse locale seulement » au choix, adresse distante en `http://` refusée) ; S2, la clé de release n'est plus donnée au code qu'elle signe (construction sans secret, signature à part) ; S3, un retour arrière de version ne plante plus au lancement ; S4, attente croissante après 5 PIN faux, « Oublier le serveur » réservé aux administrateurs, PIN avant une suppression ; S5, clé de Seerr ; S6, mise à jour depuis l'appli ; S7, démarrage sans plantage en boucle ; S8 écarté | en revue (§ 4.34) | — |
+| Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -3026,6 +3027,138 @@ pas un APK de débogage d'un autre APK de débogage, qui gardent le même suffix
 Il casserait en revanche les scripts de l'émulateur, du banc et des gestes, qui nomment le paquet.
 Règle : sur un appareil aux vrais comptes, seulement une release ou une version d'essai (clé de
 release) ; une version de développement ne se voit proposer aucune mise à jour.
+
+### 4.35 Relecture de l'interface de la 1.0.6 (U1 à U11, 06/12/2026)
+
+Une relecture du code des écrans de la v1.0.6 (accueil, fiches, bibliothèque, recherche ; les deux
+applis) a relevé onze défauts et quelques mineurs. Chacun a été vérifié dans le code avant d'être
+corrigé ; aucun n'a été écarté en entier (ce qui l'a été en partie est dit). Le lecteur et la
+sécurité sont traités à part (§ 4.33 et § 4.34, PR #29 et #30).
+
+- **U1. « Aléatoire » paginé.** Jellyfin tire un nouvel ordre à chaque requête (`SortBy=Random`) : les
+  pages de 60 répétaient des titres et en oubliaient d'autres ; la grille du téléphone, à clés par
+  identifiant, s'arrêtait sur « Key … was already used ». En aléatoire, `IndexedQuery` lit **une fois**
+  les identifiants (dans l'ordre des titres, collections regroupées comme demandé, filtres de l'index
+  compris), les **mélange sur l'appareil**, puis lit chaque page par identifiants. `PagedItems.with`
+  écarte d'une page un élément déjà lu sur une autre (un ajout sur le serveur entre deux pages décale
+  les suivantes) : sa place reste un squelette, jamais une clé en double. Preuve : `LibraryIndexTest`
+  (un faux serveur qui tire un ordre par page ; les clés de la grille du téléphone, toutes uniques),
+  `ItemPagerTest`.
+- **U2. Fiches de série lentes** (prioritaire ; le serveur était hors de cause). Causes confirmées :
+  épisodes lus après `/Items/{id}` et `/Users/Me` ; **tous** les épisodes de toutes les saisons, avec
+  synopsis et quatre types d'image, relus en entier après chaque « vu » ; le client OkHttp par défaut
+  (5 requêtes à la fois par hôte) derrière les 25 à 30 requêtes que l'accueil relançait à chaque
+  retour, dont des doublons ; cinq requêtes de filtres à chaque ouverture de bibliothèque ; le résumé
+  technique d'une série réduit sur le fil principal. Correctifs :
+  - la fiche d'une série lit **dès son ouverture**, sans attendre l'élément ni les préférences, ses
+    saisons et son bouton principal (`LibrarySource.seriesPlay` : l'épisode entamé le plus récent par
+    `/UserItems/Resume?parentId=<série>`, sinon `/Shows/NextUp?seriesId=`), puis **la saison
+    affichée seule** (`episodes(série, saison)`, `seasonId`) ; une saison choisie ensuite est lue une
+    fois, puis gardée par l'écran. Une série vue en entier (`NextUp` vide) lance son premier épisode,
+    comme avant. Un « vu » d'épisode ne relit rien (le bouton suit sur place, `withPlayAfter`) ; un
+    « vu » de saison relit la saison affichée et le bouton, une seule fois même si l'appli publie deux
+    fois (l'attendu, puis la réponse du serveur : la seconde lecture annule la première) ;
+  - les **préférences de lecture** sont gardées pour la session (`JellyfinLibrarySource`), relues
+    quand l'appli les change ; une modification faite ailleurs (interface web) attend la session
+    suivante ;
+  - **12 requêtes par hôte** (`JellyfinConnector.httpClient`) ;
+  - l'**accueil** ne se relit plus à chaque retour : au plus une fois par minute, sauf si l'utilisateur
+    a changé un élément depuis (`HomeRepository.changedAt` : un film fini, un « vu ») ou « Réessayer » ;
+    sa relecture **s'arrête** quand on le quitte ; les rangées et la mosaïque lisent chaque liste une
+    fois (`SharedReads` : « Reprendre », « À suivre », ajouts récents) ;
+  - les **filtres** d'une bibliothèque sont lus à l'ouverture du panneau ou de l'onglet « Genres »
+    (`LibraryActions.needOptions`) ;
+  - `index.summary` sur `Dispatchers.Default`.
+  **Mesure** (`JellyfinLongSeriesIntegrationTest`, Jellyfin de test, série de 6 × 50 épisodes et 3
+  spéciaux, cinq passes) : le chemin de la 1.0.6 lit 4 requêtes dont **309 Ko** d'épisodes, le nouveau
+  6 requêtes plus légères dont **52 Ko** (une saison) ; en local, sans latence, médiane 74 à 90 ms
+  contre 68 à 78 ms. Le gain réel est sur le réseau : en 4G (≈ 0,5 Mo/s), environ 0,6 s de transfert
+  en moins pour cette série, bien plus pour un anime à synopsis longs, et la fiche ne fait plus la
+  queue derrière l'accueil. Les deux chemins attendent deux allers-retours en série (non mesuré sur
+  appareil). Détail dans [`MESURES.md`](MESURES.md) § 6. Preuves : `AuditInterfaceTest` (une saison lue,
+  pas toute la série ; mémoire des onglets), `HomeRepositoryTest` (chaque liste lue une fois).
+- **U3. Rangée en échec.** Une rangée qui échoue garde la sienne du cache, les autres sont écrites
+  (`HomeRefresh.failed`) ; l'échec de toutes, ou des bibliothèques, reste une erreur. L'accueil le dit
+  par une pastille discrète « Accueil pas à jour » (TV, en haut à droite, à côté de « À distance » ;
+  téléphone, sous le titre). Preuve : `HomeRepositoryTest`.
+- **U4. Fin de lecture et relecture de l'accueil.** Ce que l'utilisateur vient de faire
+  (`HomeRepository.updateUserData`, appelé par le lecteur et par `QuickActions`) est **gardé dix
+  minutes** et remis par-dessus la réponse du serveur tant que celui-ci ne le sait pas (dernière
+  lecture plus ancienne) : un film fini quitte « Reprendre » (et « Continuer », sauf les épisodes
+  suivants, au début). Rien dans le lecteur ; complète le L3 du § 4.33 (rapports jamais arrivés), sans
+  le contredire : L3 garde ce qui n'est jamais parti, U4 ce qui est parti mais pas encore arrivé.
+  Preuve : `HomeRepositoryTest`.
+- **U5. « Vu » et favori de la fiche.** Ils passent par `QuickActions.apply`, comme le menu d'une carte :
+  écrans ouverts (`UserDataUpdates`), cache de l'accueil, mémoire du menu. Un second appui sur le même
+  élément attend la fin du premier (`cancelAndJoin`) : le serveur reçoit les appels dans l'ordre, et la
+  dernière réponse affichée est celle du dernier appui. Preuve : `AuditInterfaceTest`.
+- **U6. Onglets de saisons.** Une `LazyRow` qui défile, ouverte sur la saison affichée, `focusRestorer`
+  sur elle ; « Marquer la saison comme vue » passe sur sa propre ligne, sous les onglets. Une largeur
+  minimale de `CineTab` (suggérée) n'est pas nécessaire : dans une rangée qui défile, un onglet a sa
+  largeur. Captures 270 (30 saisons, la 28e) avant/après.
+- **U7. Épisodes en échec.** `DetailsState.episodesError` : le bloc des épisodes dit l'erreur, avec
+  « Réessayer » (TV : sans prendre le focus de « Lire » ; téléphone : `MobileSourceError`) ; « Rien à
+  lire ici » ne s'affiche plus pour un échec. Preuve : `AuditInterfaceTest`.
+- **U8. Profil à restrictions et recherche.** Choix : l'**index des titres par profil** (plus sûr qu'un
+  filtrage par classification, que l'appli devrait refaire à l'identique du serveur : tags bloqués,
+  bibliothèques, contrôle parental). `search_titles` et `search_state` ont un `user_id` dans leur clé ;
+  base en **version 6**, migration automatique qui **vide** l'index de la version 5 (rempli par
+  n'importe quel profil, il ne peut pas être gardé) ; chaque profil remplit le sien en arrière-plan
+  (`IndexScheduler`, par le profil ouvert), la recherche demandant au serveur en attendant. Preuves :
+  `SearchRepositoryTest` (l'index d'un profil ne voit jamais celui d'un autre), migration 5 → 6
+  (`CineDatabaseMigrationTest`). Avec le S3 (§ 4.34) : une version à base 6 qui revient à la 1.0.6
+  (base 5) repart d'une base vide (`fallbackToDestructiveMigrationOnDowngrade`), et une fois une
+  version à base 6 publiée, `version.sh` refuse un retour arrière vers un code en base 5.
+- **U9. Saut A–Z en course.** Une nouvelle lettre annule la précédente. Preuve : `AuditInterfaceTest`
+  (« K » répond après « M » : un seul saut).
+- **U10. Cache de l'accueil.** `HomeRepository.rows` et le `combine` de `HomeViewModel` tournent sur
+  `Dispatchers.Default`.
+- **U11. Spéciaux à leur place.** Vérifié sur le Jellyfin 12.3 de test : avec
+  `DisplaySpecialsWithinSeasons` (par défaut), `/Shows/{id}/Episodes?seasonId=` **place lui-même** dans
+  une saison les spéciaux qui y sont diffusés (`AirsBeforeSeasonNumber`, `AirsAfterSeasonNumber`,
+  `AirsBeforeEpisodeNumber`, rendus avec `fields=SpecialEpisodeNumbers`), et `/Shows/NextUp` suit cet
+  ordre (après le dernier épisode d'une saison, le spécial diffusé après elle). L'appli n'invente donc
+  aucun ordre : elle affiche la saison telle que le serveur la donne, marque chaque spécial « Spécial ·
+  titre », met l'onglet **« Spéciaux » en dernier** (tous les spéciaux), et ouvre la fiche sur la
+  saison où le bouton principal est placé. Le lecteur garde dans son enchaînement les spéciaux que le
+  serveur place (une ligne de `PlayerViewModel.loadNeighbours`). Marquer une saison « vue » marque
+  aussi, côté Jellyfin, les spéciaux placés dans cette saison. Preuves : `JellyfinLongSeriesIntegrationTest`
+  (place, `NextUp`), `SeriesPlacesTest`, `AuditInterfaceTest` ; captures 271 (TV) et 272 (téléphone).
+- **U12. « Qui regarde ? »** (ajouté par l'orchestrateur à la demande du mainteneur). Deux profils de même
+  initiale ne se distinguaient pas : `artworkColors(name)` donne des teintes sombres et proches. Les
+  profils sans image ont désormais leur palette, **8 teintes franches** (`ProfileColors`, `:core:designsystem` ;
+  bleu, orange, rose, vert, violet, rouge, turquoise, jaune, chacune lisible sous l'initiale blanche,
+  `ContrastTest`), attribuées par `ProfileColorSlots` (`:core:model`) : chaque profil prend sa teinte
+  préférée (de son identifiant), dans l'ordre des identifiants, ou la suivante libre : **jamais deux
+  fois la même** sur un appareil tant qu'il n'a pas plus de 8 profils, et la même d'une fois à l'autre.
+  « Qui regarde ? » (TV et téléphone) et le rail suivent la liste des profils de l'appareil
+  (`SessionManager.profileColor`) ; le code PIN, qui ne montre qu'un profil, prend sa teinte préférée
+  (la même, sauf collision). **Images** : `refreshProfiles` ne lisait que `/Users/Public`, qui ne liste
+  pas un utilisateur caché (le cas normal) ; un profil gardait l'image de sa connexion. Une fois la
+  liste affichée et le premier focus donné, chaque profil connecté est relu avec **son propre jeton**
+  (`SourceConnector.currentUser`, Jellyfin `/Users/Me`) : nom et image suivent ; un jeton refusé
+  laisse le profil tel quel, connecté (`ProfileRepository.refreshSignedIn`). Preuves :
+  `ProfileColorSlotsTest`, `SessionManagerTest` (image posée après la connexion, jeton expiré),
+  `ContrastTest` ; captures 273 (TV) et 274 (téléphone) avant/après.
+- **Mineurs.**
+  - « À suivre » d'une bibliothèque en échec affiche l'erreur, plus un onglet vide (TV ; le téléphone
+    le faisait déjà).
+  - L'heure de fin d'une fiche suit l'horloge (`currentMinute`, relue à chaque minute), comme le dit le
+    § 4.10.
+  - Personnalisation de l'accueil : chaque modification part de la précédente, même avant que Room
+    ne la rende, et les écritures se font dans l'ordre (trois « Monter » rapides : trois crans).
+  - Le même écran deux fois de suite dans la pile est ignoré (double OK pendant le fondu ; TV et
+    téléphone).
+  - Dossier : grille paresseuse par rangées, et « Les 200 premiers éléments ; la suite dans la
+    bibliothèque » quand il en contient plus.
+  - « Marquer vu » sur une sélection : les cartes changent sur place, plus un rechargement de la grille
+    par élément.
+  - Recherche : une page de l'index écrite pendant sa synchronisation ne relance plus une recherche
+    déjà faite.
+  - « Vider le cache des images » vide le disque hors du fil principal.
+  - « Éléments à problème » : un second appui pendant une suppression est ignoré.
+- **Non prouvé** : les temps sur la Shield et le Chromecast en 4G (aucun appareil en session) ; la
+  pastille « Accueil pas à jour » n'a pas de capture (son rendu suit celui de « À distance »).
 
 ## 5. Tests et CI
 

@@ -108,7 +108,7 @@ class SearchRepositoryTest {
     @AfterTest
     fun close() = database.close()
 
-    private suspend fun indexed() = search.titles(SERVER).first()
+    private suspend fun indexed() = search.titles(SERVER, ADMIN).first()
 
     private val everywhere = setOf(films.id, series.id, kids.id)
 
@@ -236,7 +236,18 @@ class SearchRepositoryTest {
             assertEquals(emptyList(), search.recent(profile).first())
         }
 
+    @Test
+    fun `the title index is per profile, never another one's titles (U8)`() =
+        runTest {
+            titleIndex.sync(SERVER, source(), listOf(films, series, kids))
+            assertEquals(5, indexed().size)
+            // A profile with a parental limit has its own index, filled by what the server lets it see.
+            assertEquals(emptyList(), search.titles(SERVER, "id-enfant").first())
+            assertEquals(emptyList(), search.local("amelie", search.titles(SERVER, "id-enfant").first(), everywhere))
+        }
+
     private companion object {
+        const val ADMIN = "id-admin"
         const val SERVER = "home"
         val ADDRESS = ServerAddress.of("http://192.0.2.10:8096")
     }

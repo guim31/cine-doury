@@ -6,6 +6,7 @@ import fr.guim.cinedoury.core.data.security.PinCheck
 import fr.guim.cinedoury.core.data.security.PinThrottle
 import fr.guim.cinedoury.core.data.server.AddressResolver
 import fr.guim.cinedoury.core.model.ImageRef
+import fr.guim.cinedoury.core.model.ProfileColorSlots
 import fr.guim.cinedoury.core.model.User
 import fr.guim.cinedoury.core.model.UserId
 import fr.guim.cinedoury.core.source.Credentials
@@ -20,9 +21,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -177,10 +181,38 @@ class SessionManager(
             connection?.let { profiles.observe(it.server.id) } ?: emptyFlow()
         }
 
+    /**
+     * The colour slot of the avatar of [userId] among the profiles of the server on this device (U12,
+     * [ProfileColorSlots]): its preferred slot at once, then the one the list gives.
+     */
+    fun profileColor(userId: String): Flow<Int?> =
+        profiles()
+            .map { list -> ProfileColorSlots.assign(list.map { it.user.id.value })[userId] }
+            .onStart { emit(ProfileColorSlots.preferred(userId)) }
+            .distinctUntilChanged()
+
     /** Asks the server for its public users and brings the profiles up to date. */
     suspend fun refreshProfiles() {
         val connection = requireConnection()
         profiles.rememberPublicUsers(connection.server.id, connector.publicUsers(connection.address))
+    }
+
+    /**
+     * Reads again, with its own token, the name and the picture of each profile signed in here (U12):
+     * `/Users/Public` does not list a hidden user. Never throws: a profile that cannot be read keeps
+     * what it had. The profile list follows by [profiles].
+     */
+    suspend fun refreshSignedInProfiles() {
+        val connection = currentConnection.value ?: return
+        try {
+            profiles.refreshSignedIn(connection.server.id, connection.address) { connector.currentUser(it) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (
+            @Suppress("TooGenericExceptionCaught") error: Exception,
+        ) {
+            FailureLog.warn("Profiles: signed-in profiles not read again", error)
+        }
     }
 
     suspend fun quickConnectEnabled(): Boolean = connector.quickConnectEnabled(requireConnection().address)
