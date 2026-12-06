@@ -63,6 +63,7 @@ import fr.guim.cinedoury.core.designsystem.theme.CineSizes
 import fr.guim.cinedoury.core.designsystem.theme.CineSpacing
 import fr.guim.cinedoury.core.designsystem.theme.CineTheme
 import fr.guim.cinedoury.core.designsystem.theme.tabular
+import fr.guim.cinedoury.core.model.MediaStream
 import fr.guim.cinedoury.core.model.PlaybackRequest
 import fr.guim.cinedoury.core.source.GestureLog
 import fr.guim.cinedoury.core.ui.CollectEvents
@@ -133,7 +134,10 @@ fun PlayerRoute(
     CollectEvents(viewModel.closed) { onClose() }
     CollectEvents(viewModel.sessionEnded) { onSessionEnded() }
     KeepScreenOn()
-    val video = state.stream?.source?.video
+    // Between two episodes there is no stream for a moment: the mode of the last one stays until the next
+    // one is known, rather than two changes of mode of the TV and the amplifier (L10).
+    val last = remember { LastVideo() }
+    val video = state.stream?.source?.video?.also { last.stream = it } ?: last.stream
     MatchFrameRate(
         LocalActivity.current,
         video?.frameRate,
@@ -156,6 +160,11 @@ fun PlayerRoute(
         },
     )
 }
+
+/** The video of the last stream played, kept across the moment without a stream (L10); not a state. */
+private class LastVideo(
+    var stream: MediaStream? = null,
+)
 
 /**
  * The player (`UI.md` § 8, « Lecteur »): nothing over the picture while it plays. A key shows the
