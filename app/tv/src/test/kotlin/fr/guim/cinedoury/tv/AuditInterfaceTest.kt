@@ -257,9 +257,18 @@ class AuditInterfaceTest {
         // server end up agreeing (the second waits for the first, the answers never cross).
         model.toggleWatched(episode)
         model.toggleWatched(episode)
-        val library = getKoin().get<SessionManager>().active.value!!.library
+        val library =
+            getKoin()
+                .get<SessionManager>()
+                .active.value!!
+                .library
         waitFor("the screen, the menus and the server to agree") {
-            val shown = model.state.value.episodes.orEmpty().single { it.id == episode.id }.userData?.played
+            val shown =
+                model.state.value.episodes
+                    .orEmpty()
+                    .single { it.id == episode.id }
+                    .userData
+                    ?.played
             val onServer = runBlocking { library.item(episode.id) }.userData?.played
             shown != null && shown == onServer && quick.current(episode).userData?.played == onServer
         }
@@ -267,7 +276,14 @@ class AuditInterfaceTest {
         Thread.sleep(SLOW_MILLIS)
         shadowOf(Looper.getMainLooper()).idle()
         val onServer = runBlocking { library.item(episode.id) }.userData?.played
-        assertEquals(onServer, model.state.value.episodes.orEmpty().single { it.id == episode.id }.userData?.played)
+        assertEquals(
+            onServer,
+            model.state.value.episodes
+                .orEmpty()
+                .single { it.id == episode.id }
+                .userData
+                ?.played,
+        )
         assertNotNull(getKoin().get<HomeRepository>().changedAt, "the home learns it too")
     }
 
