@@ -6,6 +6,7 @@ import fr.guim.cinedoury.core.data.di.dataModule
 import fr.guim.cinedoury.core.data.security.TokenCipher
 import fr.guim.cinedoury.core.model.MarginStatus
 import fr.guim.cinedoury.core.model.NetworkKind
+import fr.guim.cinedoury.core.model.PlayerSettings
 import fr.guim.cinedoury.core.model.PlaybackRequest
 import fr.guim.cinedoury.core.model.ServerInfo
 import fr.guim.cinedoury.core.playback.DeviceCapabilitiesReader
@@ -224,5 +225,18 @@ class M2PlayerTest {
         play(3) { 15.minutes }
         waitUntil("asked again") { requests.size == 2 }
         assertEquals(4_000_000, requests.last().maxBitrate)
+    }
+
+    @Test
+    fun `on a mobile network two channels are asked, and back home Original is the original (L4)`() {
+        start()
+        assertEquals(2, requests.single().profile.maxAudioChannels, "5.1 for headphones on the road")
+        assertEquals(4_000_000, requests.single().profile.maxBitrate)
+        // Home again, « Original » chosen: the profile of the Wi-Fi, not the 4 Mb/s of the start.
+        network.state.value = NetworkState(online = true, kind = NetworkKind.Wifi)
+        model.selectQuality(null)
+        waitUntil("asked again") { requests.size == 2 }
+        assertEquals(null, requests.last().maxBitrate)
+        assertEquals(PlayerSettings().bitrateCeiling, requests.last().profile.maxBitrate)
     }
 }

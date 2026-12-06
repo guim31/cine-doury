@@ -204,9 +204,9 @@ class PlayerViewModel(
         guarded(asked) {
             val settings = settingsStore.current()
             val capabilities = readCapabilities()
-            val remote = active?.connection?.mode == ConnectionMode.Remote
+            val remote = remote
             networkKind = network?.state?.value?.kind
-            val profile = PlaybackProfiles.build(capabilities, settings.profileOptions(remote, networkKind))
+            val profile = profileFor(settings, capabilities)
             this.profile = profile
             stillWatching = StillWatching(settings.stillWatchingAfter).also { it.restoreFrom(stillWatching) }
             val item = if (request.trailer) request.item else source.item(request.item.id)
@@ -254,6 +254,26 @@ class PlayerViewModel(
             // Not before the screen is there: a load that ends after « Accueil » plays nothing (Y).
             if (screenStarted) open() else pending = open
         }
+    }
+
+    /** Through the remote address now: the session follows the network of a phone (M1), not this screen. */
+    private val remote: Boolean get() = sessions.active.value?.connection?.mode == ConnectionMode.Remote
+
+    /**
+     * The profile sent to the server, for the network and the address of now (L4): the most it may send
+     * is that of this network, and a phone on a mobile network takes two channels (improvement 4: no 5.1
+     * for headphones, and less to download).
+     */
+    private fun profileFor(
+        settings: PlayerSettings,
+        capabilities: DeviceCapabilities,
+    ): PlaybackProfile {
+        val kind = network?.state?.value?.kind
+        val options = settings.profileOptions(remote, kind)
+        return PlaybackProfiles.build(
+            capabilities,
+            if (kind == NetworkKind.Mobile) options.copy(stereo = true) else options,
+        )
     }
 
     /** Makes the player if there is none, and plays [stream]: only with the screen started (Y). */
@@ -695,7 +715,6 @@ class PlayerViewModel(
         val kind = monitor.state.value.kind
         if (kind != networkKind && monitor.state.value.online) {
             networkKind = kind
-            val remote = active?.connection?.mode == ConnectionMode.Remote
             val ceiling = local.value.settings.defaultQuality(remote, kind)
             val current = local.value.maxBitrate
             governor =
@@ -830,9 +849,11 @@ class PlayerViewModel(
         attempt: Int = 1,
     ) {
         val source = source ?: return
-        val profile = streamProfile ?: return
         val player = player ?: return
         val state = local.value
+        // The profile of now, not that of the start (L4): « Original » at home is no longer the 4 Mb/s of the road.
+        state.capabilities?.let { profile = profileFor(state.settings, it) }
+        val profile = streamProfile ?: return
         val at = player.snapshot().position.takeIf { it.isPositive() } ?: state.position
         val asked = ++generation
         asking = asked
@@ -890,6 +911,7 @@ class PlayerViewModel(
                     audioIndex = audioIndex,
                     subtitleIndex = subtitleIndex,
                     maxBitrate = maxBitrate,
+                    profile = this@PlayerViewModel.profile,
                 )
             }
             watch.reset()
