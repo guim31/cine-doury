@@ -27,6 +27,7 @@ import fr.guim.cinedoury.core.source.ServerDiscovery
 import fr.guim.cinedoury.core.source.SourceConnector
 import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.source.fake.InMemorySource
+import fr.guim.cinedoury.feature.player.BACKGROUND_RELEASE
 import fr.guim.cinedoury.feature.player.LivePlayers
 import fr.guim.cinedoury.feature.player.PlayerViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -55,14 +56,15 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 /**
- * One generation per stream (the audit of the player of the 1.0.6, L1, L2, L7, L9, `SPEC.md` § 4.33):
- * nothing of a stream since replaced drives the state of the one played now, and a new stream that the
- * server does not give leaves the stream of now playing. Through the view model of the player, the
- * source in memory and fake players.
+ * The audit of the player of the 1.0.6 (`SPEC.md` § 4.33), through the view model of the player, the
+ * source in memory and fake players: one generation per stream (nothing of a stream since replaced
+ * drives the state of the one played now, L1, L7, L9), a stream not given that leaves the stream of now
+ * playing (L2), a stop kept without a network (L3), the fallback (L5), what was chosen during playback
+ * (L6, L12), and the player in the background and the screen that may sleep (improvements 1 and 3).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = TV_1080P)
-class PlayerGenerationTest {
+class PlayerAuditTest {
     private val episodes =
         J3Samples.mareesPlayable.map { episode ->
             episode.copy(userData = null, mediaSources = listOf(version("src-${episode.id.value}")))
@@ -125,7 +127,10 @@ class PlayerGenerationTest {
         stopKoin()
     }
 
-    private fun play(item: MediaItem) {
+    private fun play(
+        item: MediaItem,
+        backgroundRelease: Duration? = null,
+    ) {
         val koin = getKoin()
         model =
             PlayerViewModel(
@@ -138,6 +143,7 @@ class PlayerGenerationTest {
                 updates = koin.get(),
                 reportScope = koin.get<PlaybackScope>().scope,
                 pendingStops = koin.get(),
+                backgroundRelease = backgroundRelease,
             ).also { it.onScreenStarted() }
         loaded(item)
     }
@@ -392,6 +398,57 @@ class PlayerGenerationTest {
             source.playback.reports.any { (kind, report) -> kind == "stopped" && report.position == 25.minutes }
         }
         waitUntil("nothing waiting") { runBlocking { stops.shown(profile) }.isEmpty() }
+    }
+
+    // Improvement 1. The TV in the background.
+
+    @Test
+    fun inTheBackgroundTheTvStopsReportingThenReleasesItsPlayerAndStartsAgainWhereItStood() {
+        play(film, backgroundRelease = BACKGROUND_RELEASE)
+        fake.position = 12.minutes
+        model.onScreenStopped()
+        settle(1)
+        val before = reports.size
+        // Paused with the screen stopped: no report every 10 s.
+        advance(BACKGROUND_RELEASE - 10.seconds)
+        assertEquals(before, reports.size, "$reports")
+        assertTrue(!fake.released)
+        // A few minutes on: the player goes, the server learns it stopped.
+        advance(20.seconds)
+        assertTrue(fake.released)
+        assertEquals("stopped", reports.last())
+        assertEquals(12.minutes, source.playback.reports.last().second.position)
+        // Back to the app: the film again, where it stood.
+        model.onScreenStarted()
+        waitUntil("playing again") { fake.loads.size == 2 }
+        assertEquals(12.minutes, fake.loads.last().start)
+    }
+
+    @Test
+    fun thePhoneKeepsItsPlayerInTheBackground() {
+        play(film, backgroundRelease = null)
+        model.onScreenStopped()
+        advance(BACKGROUND_RELEASE * 2)
+        assertTrue(!fake.released)
+    }
+
+    // Improvement 3. The screen that may sleep.
+
+    @Test
+    fun theScreenStaysOnWhileTheFilmPlaysAndSleepsOnALongPauseOrAnError() {
+        play(film)
+        assertTrue(model.state.value.keepsScreenOn)
+        model.pause()
+        advance(PlayerViewModel.LONG_PAUSE - 1.minutes)
+        assertTrue(model.state.value.keepsScreenOn, "a short pause")
+        advance(2.minutes)
+        assertTrue(!model.state.value.keepsScreenOn, "a long pause")
+        model.play()
+        advance(PlayerViewModel.TICK * 2)
+        assertTrue(model.state.value.keepsScreenOn)
+        fake.events.tryEmit(PlayerEvent.Failed(PlaybackFailure.Network, "connection lost"))
+        waitUntil("the error") { model.state.value.error != null }
+        assertTrue(!model.state.value.keepsScreenOn)
     }
 
     private fun advance(time: Duration) = shadowOf(Looper.getMainLooper()).idleFor(time.toJavaDuration())

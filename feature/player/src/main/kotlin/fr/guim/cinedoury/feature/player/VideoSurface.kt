@@ -143,12 +143,12 @@ private fun SubtitleStyle.caption(edgeColor: Int): CaptionStyleCompat {
     )
 }
 
-/** The screen stays on while the player is open. */
+/** The screen stays on while [on] (the film plays or loads, [PlayerState.keepsScreenOn]), and the player is open. */
 @Composable
-fun KeepScreenOn() {
+fun KeepScreenOn(on: Boolean = true) {
     val view: View = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
+    DisposableEffect(view, on) {
+        view.keepScreenOn = on
         onDispose { view.keepScreenOn = false }
     }
 }

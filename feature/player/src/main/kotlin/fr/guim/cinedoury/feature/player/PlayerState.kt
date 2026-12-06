@@ -80,6 +80,8 @@ data class PlayerState(
     val nextCountdown: Float? = null,
     val nextSeconds: Int? = null,
     val stillWatching: Boolean = false,
+    /** Paused for [PlayerViewModel.LONG_PAUSE] or more: the screen may go to sleep (improvement 3). */
+    val pausedLong: Boolean = false,
     val scrub: Duration? = null,
     val info: PlayerSnapshot? = null,
     val settings: PlayerSettings = PlayerSettings(),
@@ -89,6 +91,12 @@ data class PlayerState(
     val chapters: List<Chapter> get() = item.chapters
 
     val method: PlayMethod? get() = stream?.method
+
+    /**
+     * The screen stays on while the film plays or loads, and a short pause (improvement 3); not over
+     * « Vous êtes toujours là ? », an error, or a long pause: the TV, the box and an OLED screen may sleep.
+     */
+    val keepsScreenOn: Boolean get() = error == null && !stillWatching && !pausedLong
 
     /** The preview pictures of the version played: the smallest at least 320 px wide, else the largest. */
     val trickplay: TrickplayInfo?

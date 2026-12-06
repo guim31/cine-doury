@@ -133,7 +133,7 @@ fun PlayerRoute(
     val player by viewModel.surface.collectAsStateWithLifecycle()
     CollectEvents(viewModel.closed) { onClose() }
     CollectEvents(viewModel.sessionEnded) { onSessionEnded() }
-    KeepScreenOn()
+    KeepScreenOn(state.keepsScreenOn)
     // Between two episodes there is no stream for a moment: the mode of the last one stays until the next
     // one is known, rather than two changes of mode of the TV and the amplifier (L10).
     val last = remember { LastVideo() }

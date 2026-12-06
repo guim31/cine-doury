@@ -80,6 +80,9 @@ import kotlin.time.Duration.Companion.seconds
  * mobile), and the quality goes down and back up with the margin ([QualityGovernor]); null on the TV.
  * @param tracks the tracks chosen for each series (W, `SPEC.md` § 4.32): an episode starts with them,
  * and a choice made here becomes that of the series.
+ * @param backgroundRelease how long a player stays paused with its screen stopped before it is released
+ * (improvement 1, `SPEC.md` § 4.33): the TV lets go of its buffer and decoders, the server of the session;
+ * it starts again where it stood when the screen comes back. Null: never (the phone keeps its margin).
  * @param pendingStops the last reports that did not reach the server (L3, `SPEC.md` § 4.33): kept on the
  * device, sent again when a report arrives, and the position a playback resumes from meanwhile.
  *
@@ -101,6 +104,7 @@ class PlayerViewModel(
     private val network: NetworkMonitor? = null,
     private val tracks: SeriesTracksRepository? = null,
     private val pendingStops: PendingStops? = null,
+    private val backgroundRelease: Duration? = null,
 ) : ViewModel(),
     PlayerActions {
     private val active: ActiveSession? = sessions.active.value
@@ -332,16 +336,26 @@ class PlayerViewModel(
         playerNumber =
             LivePlayers.created(created, "item ${item.id.value}, ${stream.method}") {
                 // Another player was made: this one goes, and starts again if its screen comes back.
-                evicted = true
-                generation++
-                asking = null
-                choice = null
-                ticker?.cancel()
-                reporter?.stop(report())
-                reporter = null
-                releasePlayer("another player was made")
+                releaseForLater("another player was made")
             }
         return created
+    }
+
+    /**
+     * Releases the player where it stands, the server told it stopped; it starts again there when its
+     * screen comes back (Y, improvement 1).
+     */
+    private fun releaseForLater(why: String) {
+        val position = player?.snapshot()?.position?.takeIf { it.isPositive() }
+        position?.let { at -> local.update { it.copy(position = at) } }
+        evicted = true
+        generation++
+        asking = null
+        choice = null
+        ticker?.cancel()
+        reporter?.stop(report())
+        reporter = null
+        releasePlayer(why)
     }
 
     private fun releasePlayer(why: String) {
@@ -360,7 +374,10 @@ class PlayerViewModel(
      */
     fun onScreenStarted() {
         screenStarted = true
+        backgroundTimer?.cancel()
         if (finished) return
+        // The reports every 10 s again, held while the screen was stopped.
+        reporter?.progress()
         if (evicted) {
             evicted = false
             pending = null
@@ -373,11 +390,25 @@ class PlayerViewModel(
         }
     }
 
-    /** The screen of the player stopped (« Accueil », another app, gone): no more sound (Y). */
+    /**
+     * The screen of the player stopped (« Accueil », another app, gone): no more sound (Y), no report
+     * every 10 s, and on the TV the player released after [backgroundRelease] (improvement 1).
+     */
     fun onScreenStopped() {
         screenStarted = false
         if (player != null) pause()
+        reporter?.hold()
+        val after = backgroundRelease ?: return
+        backgroundTimer?.cancel()
+        backgroundTimer =
+            viewModelScope.launch {
+                delay(after)
+                if (!screenStarted && !finished && player != null) releaseForLater("in the background for $after")
+            }
     }
+
+    /** What releases the player left in the background (improvement 1). */
+    private var backgroundTimer: Job? = null
 
     /** The version and tracks chosen on the details screen, else those of the profile (`SPEC.md` § 4.10). */
     private suspend fun selection(
@@ -599,6 +630,9 @@ class PlayerViewModel(
             }
     }
 
+    /** How long the player has stood paused, for the screen that may sleep (improvement 3). */
+    private var pausedFor = Duration.ZERO
+
     /** What the [GestureLog] was told last: playing, paused or buffering. */
     private var announced: String? = null
 
@@ -640,6 +674,7 @@ class PlayerViewModel(
         val shows = showsNext(state, position, duration)
         if (shows && snapshot.playing) countdown += TICK
         if (!shows) countdown = Duration.ZERO
+        pausedFor = if (snapshot.playing || snapshot.buffering) Duration.ZERO else pausedFor + TICK
         val total = state.settings.nextCountdownSeconds.seconds
         val left = countdownLeft(state, shows, position, duration)
         local.update {
@@ -655,6 +690,7 @@ class PlayerViewModel(
                 qualityReduced = elapsed < noticeUntil,
                 skip = skip,
                 nextShown = shows && !it.stillWatching,
+                pausedLong = pausedFor >= LONG_PAUSE,
                 nextCountdown = left?.div(total)?.toFloat(),
                 nextSeconds = left?.wholeSecondsUp(),
                 info = if (infoVisible) snapshot else null,
@@ -1276,6 +1312,9 @@ class PlayerViewModel(
         /** How long « Qualité réduite : réseau faible » stays. */
         val NOTICE = 5.seconds
         val CHAPTER_GRACE = 3.seconds
+
+        /** A pause longer than this lets the screen sleep (improvement 3). */
+        val LONG_PAUSE = 5.minutes
 
         /** A stream not given by the server (L2) is asked again this much later, this many times at most. */
         val RELOAD_RETRY = 5.seconds
