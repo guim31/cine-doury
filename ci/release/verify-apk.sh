@@ -27,7 +27,9 @@ grep -q "package: name='$package'" <<< "$badging" || { echo "::error::package is
 if [ "${SIGNED:-false}" = "true" ]; then
   certificate="$(dirname "$apk")/certificate.txt"
   "$tools/apksigner" verify --print-certs "$apk" | tee "$certificate"
-  signers="$(grep -c '^Signer #[0-9]* certificate DN' "$certificate" || true)"
+  # One distinct signing certificate, whatever apksigner's wording: « Signer #1 certificate … » (APK
+  # signed by Gradle) or « V3.0 Signer: certificate … » (apksigner 37 on an APK it signed itself).
+  signers="$(grep -E 'certificate SHA-256 digest: ' "$certificate" | sed 's/.*digest: //' | sort -u | grep -c . || true)"
   [ "$signers" = "1" ] || { echo "::error::The release APK has $signers signers, not one"; exit 1; }
   # Never the debug key of the repository.
   debug="$(keytool -list -v -keystore app/tv/debug.keystore -storepass android -alias androiddebugkey | grep 'SHA256:' | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')"
