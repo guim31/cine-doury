@@ -25,6 +25,7 @@ Lecteur (les deux applis, sauf mention) :
   met en pause ; laissé en arrière-plan plus de 3 minutes, le lecteur se libère et reprend où il était.
 - **L'écran peut se mettre en veille** sur « Vous êtes toujours là ? », sur une erreur ou après 5 minutes
   de pause.
+
 Relecture de sécurité de la 1.0.6 (les deux applis, sauf mention) :
 
 - **Téléphone hors de la maison** : sur un Wi-Fi inconnu, le téléphone n'envoie plus jamais sa
