@@ -34,6 +34,7 @@ son domaine :
 | Transcodage à la taille de l'écran (31/10/2026, Chromecast en 1.0.2 sur télé 1080p SDR) : N, bandeau « Connexion perdue » seulement sur des chargements en échec ; O, réencodage jamais plus grand que l'écran, débit plafonné en « Automatique », H.264 High ; P, HDR lu sur le mode courant de l'écran (API 34), tone mapping direct sur écran SDR ; Q, une lecture figée 30 s finit sur une erreur ; R, tampon de la TV borné à 40 % du tas (la Shield se fermait par manque de mémoire en lecture directe 4K) | en revue (§ 4.29) | — |
 | Fiches vides (02/11/2026, téléphone en essai, logique partagée avec la TV) : S, une saison d'« Ajouts récents » ouvre la fiche de sa série sur elle ; T, un dossier à une vidéo ouvre cette vidéo, un dossier à plusieurs montre son contenu en grille, filtres et index local des vidéos perso ; U, une fiche sans rien à lire le dit, et pourquoi dans « ⋯ » ; V, téléphone hors de la maison : adresse à distance ajoutée depuis l'écran « Le serveur ne répond pas » | en revue (§ 4.30 et 4.31 ; captures dans `docs/screenshots/fiches-vides/`) | — |
 | Pistes, icône et son (06/11/2026, usage réel de la 1.0.5) : W, l'audio et les sous-titres choisis à la main suivent la série (par langue et nature, par profil, sur l'appareil) ; X, « Épisode précédent » cassé sur la Shield (déplacement relatif après une fermeture, lu autrement par Android 11) ; Y, son qui continuait après avoir quitté une vidéo (lecteur refait par l'écran sortant, lecture lancée sans écran) | en revue (§ 4.32 ; captures dans `docs/screenshots/pistes-icone-son/`) | — |
+| Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.33) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -2827,6 +2828,95 @@ lecture, épisode suivant puis « Retour », autre piste puis « Retour », nouv
 seul lecteur ; pistes d'un épisode à l'autre par le lecteur et par la fiche. **Non prouvé** : le cas
 réel du mainteneur (jamais reproduit), et la recomposition de l'écran sortant, que les tests ne
 provoquent pas à coup sûr ; la nouvelle pile l'empêche par construction.
+
+### 4.33 Relecture du lecteur de la 1.0.6 (06/12/2026)
+
+Une relecture du lecteur de la 1.0.6 a relevé quinze défauts (L1 à L15) et demandé quatre améliorations.
+Contexte : la Shield (Android 11, tas de 192 Mo), la Chromecast (2 Go, mémoire saturée), un téléphone
+**en voiture** (réseau mobile instable, marge en mémoire et sur disque), une tablette ; le serveur
+suspend désormais ffmpeg à 20 min d'avance (`ThrottleDelaySeconds = 1200`). Chaque constat a été
+vérifié dans le code ; tous sont confirmés.
+
+**Une génération par flux (L1, L7, L9).** Rien ne reliait un événement (tic, fin, échec du décodeur,
+réponse d'un rechargement) au flux qui l'avait produit. `PlayerViewModel` compte désormais des
+**générations** : une de plus à chaque démarrage, rechargement, changement d'épisode, erreur et
+fermeture. Une réponse du serveur demandée pour une génération dépassée est jetée ; un événement du
+lecteur n'est pris que s'il porte le flux joué (`PlayerEvent.stream`, l'objet même donné à `load`),
+qu'aucun autre flux n'est demandé et qu'aucune erreur n'est affichée. L'épisode suivant arrête
+l'ancien (`stop()`, tic annulé, `PlaybackWatch` remis à zéro) : sa position, sa fin et ses échecs ne
+pilotent plus le nouveau, même quand celui-ci ne se charge pas. Un décodeur absent n'est signalé
+qu'une fois par chargement. Deux changements de suite (piste puis qualité) partent avec les deux
+choix, et seul le dernier flux est chargé.
+
+**Flux non donné (L2).** Un changement de piste ou de qualité que le serveur ne donne pas (le Wi-Fi
+perdu en partant, l'adresse pas encore basculée) **garde le flux en cours**, sans erreur par-dessus,
+ses rapports continuant (« arrêté » puis « démarré » ne partent qu'une fois le nouveau flux en main),
+et se redemande 5 s plus tard, quatre fois au plus. Un repli qui échoue affiche toujours son erreur
+(le flux en cours est mort). Sur un changement de type de réseau, la qualité attend que la session
+ait suivi le réseau (2 s, puis `SessionManager.followNetwork`) avant de recharger.
+
+**Arrêt hors réseau (L3).** Le dernier rapport d'une lecture qui n'atteint pas le serveur est gardé
+sur l'appareil (`PendingStops`, DataStore `pending_stops`, un par élément et par profil) et renvoyé au
+prochain rapport qui arrive, avant chaque lecture de l'accueil (`HomeRepository.refresh`) et après un
+changement de réseau du téléphone (`NetworkWatcher`). Tant qu'il attend, l'accueil montre la position
+de l'appareil et une lecture en repart (sauf « Lire depuis le début » d'un élément que le serveur dit
+commencé). Un rapport plus ancien que ce que le serveur a appris depuis (`LastPlayedDate` plus récente :
+vu sur un autre appareil) ou de plus de 30 jours est abandonné. **Écarté** : WorkManager (une
+dépendance de plus pour ce que ces trois moments couvrent).
+
+**Profil au réseau du moment (L4).** Le profil envoyé au serveur est recalculé à chaque rechargement,
+avec le réseau et l'adresse du moment (la session courante, plus celle capturée à l'ouverture) :
+« Original » de retour à la maison est le plafond de l'appareil, plus les 4 Mb/s du départ en 4G.
+
+**Repli (L5).** Sans lecture directe, Jellyfin **recopie** vidéo et audio dans ses segments : les
+mêmes octets, le même échec. Le lecteur dit quelle piste a échoué (le format du rendu en erreur pour
+un code 4xxx, l'audio pour un 5xxx, `PlaybackErrors.trackOf`), et le repli demande au serveur de ne pas
+copier celle-là (`allowVideoStreamCopy` / `allowAudioStreamCopy` à faux, `PlaybackInfoRequest.copyVideo`
+/ `copyAudio`). Vérifié contre le Jellyfin de test par la commande ffmpeg qu'il lance.
+
+**Ce qui a été choisi survit (L6, L12).** « Réessayer », et un lecteur relancé au retour de son écran,
+redemandent la version et les pistes jouées, plus celles de la fiche. Une qualité choisie à la main
+reste pour l'épisode suivant (« Original » compris).
+
+**Pistes portées par le flux (L8, L11).** Avant que les pistes soient connues, un sous-titre n'est pris
+que si le flux le porte à coup sûr (`PlaybackStream.carriesSubtitles` : fichier à part, piste du fichier
+lu tel quel, sous-titre incrusté dans ce flux-là) ; sinon un autre flux est demandé. Une piste audio que
+l'appareil ne sait pas lire n'est pas choisie en lecture directe : le serveur est redemandé, plutôt
+qu'un échec du décodeur suivi d'un repli pour tout le film.
+
+**Un seul changement de mode HDMI (L10).** Entre deux épisodes, le mode du dernier flux reste jusqu'à
+ce que le suivant soit connu.
+
+**Petites fuites (L13), cache (L14), jeton (L15).** Le collecteur des événements part avec son lecteur ;
+un rapporteur remplacé ferme sa file ; après un retour en arrière, la marge sur disque est de nouveau
+élaguée. Le cache de la marge s'ouvre sur un fil à lui (index, restes d'une appli tuée) dès que l'écran
+du lecteur est créé. L'en-tête `Authorization` ne part qu'au serveur (origine du flux, ou adresse du
+moment : `ServerHeaders`), et les redirections vers un autre protocole ne sont plus suivies : Jellyfin
+n'en fait aucune pour ses flux, et une adresse qui en ferait une n'irait pas plus loin avec l'API (des
+`POST`).
+
+**Améliorations.**
+1. **TV en arrière-plan** : écran arrêté, plus de rapport toutes les 10 s ; au bout de 3 min, le lecteur
+   est libéré (le serveur apprend l'arrêt) et repart où il était au retour de l'écran. Le téléphone
+   garde son lecteur et sa marge.
+2. **Focus audio et casque** sur la TV comme sur le téléphone : un casque Bluetooth qui se coupe met en
+   pause au lieu d'envoyer le son à l'ampli.
+3. **Écran allumé** pendant la lecture, le chargement et une pause de moins de 5 min ; plus sur « Vous
+   êtes toujours là ? », sur une erreur, ni pendant une longue pause (`PlayerState.keepsScreenOn`).
+4. **Téléphone sur réseau mobile : deux canaux.** Media3 annonce 10 canaux PCM à un téléphone
+   (`AudioCapabilities`, valeur par défaut hors HDMI) : le serveur envoyait du 5.1 au casque. Sur réseau
+   mobile, le profil demande la stéréo.
+
+**Preuve** : `PlayerAuditTest` (TV, modèle de vue, source en mémoire, faux lecteurs) : épisode suivant
+qui échoue puis « Réessayer », fin tardive de l'épisode précédent, piste non donnée puis donnée, repli
+non donné, second échec pendant le repli, flux arrivé par-dessus une erreur, deux changements de suite,
+piste puis épisode suivant, « Réessayer » avec les pistes jouées, qualité gardée, arrêt hors réseau puis
+reprise et remise, piste audio refusée (5xxx), arrière-plan de la TV et du téléphone, écran qui s'éteint ;
+`M2PlayerTest` (stéréo sur réseau mobile, « Original » au Wi-Fi) ; `PendingStopsTest`,
+`ServerHeadersTest`, `SubtitlesCarriedTest`, `DecoderCheckTest` ; `JellyfinTranscodeIntegrationTest`
+(L5, ffmpeg du serveur). **Non prouvé par un test** : L10 (mode de l'écran), L13 (élagage de la marge),
+L14 (fil du cache) et le focus audio de la TV, qui demandent un appareil ; la règle de L11
+(`DecoderCheck.plays`) est testée, pas son appel dans ExoPlayer.
 
 ## 5. Tests et CI
 
