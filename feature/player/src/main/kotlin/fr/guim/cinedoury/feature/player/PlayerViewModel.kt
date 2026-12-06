@@ -171,6 +171,9 @@ class PlayerViewModel(
     private var stillWatching = StillWatching()
     private var ticker: Job? = null
     private var fellBack = false
+
+    /** The streams the decoder failed on: the server encodes them again, from the fallback on (L5). */
+    private var encoded = emptySet<StreamType>()
     private var lastSkipped: Int? = null
     private var nextDismissed = false
     private var countdown = Duration.ZERO
@@ -485,7 +488,7 @@ class PlayerViewModel(
     private fun failed(
         failure: PlaybackFailure,
         detail: String,
-        @Suppress("UNUSED_PARAMETER") track: StreamType? = null,
+        track: StreamType? = null,
     ) {
         val stream = local.value.stream ?: return
         val action = PlaybackFallback.next(stream, failure, tsTried = tsSegments)
@@ -496,6 +499,8 @@ class PlayerViewModel(
             reload(keepOnFailure = false)
         } else if (!fellBack && action == FallbackAction.Transcode) {
             fellBack = true
+            // The decoder failed on this stream: copied into the segments, it would fail again (L5).
+            encoded = setOfNotNull(track?.takeIf { failure == PlaybackFailure.Decoder })
             local.update { it.copy(fallback = detail) }
             reload(allowDirect = false, keepOnFailure = false)
         } else {
@@ -554,6 +559,7 @@ class PlayerViewModel(
     /** Leaves this episode where it stands (its position saved as on « Retour ») for [next]. */
     private fun startEpisode(next: MediaItem) {
         leave()
+        encoded = emptySet()
         // This episode stops here: its picture, its sound, its ticks and its end no longer drive the
         // state of the next one, even if the next one fails to load (L1).
         ticker?.cancel()
@@ -872,6 +878,8 @@ class PlayerViewModel(
                             maxBitrate = maxBitrate,
                             allowDirect = allowDirect,
                             forceDirect = allowDirect && local.value.settings.directPlay == DirectPlayMode.Forced,
+                            copyVideo = StreamType.Video !in encoded,
+                            copyAudio = StreamType.Audio !in encoded,
                         ),
                     )
                 } catch (_: SourceException.Unauthorized) {
@@ -955,6 +963,8 @@ class PlayerViewModel(
         maxBitrate = local.value.maxBitrate,
         allowDirect = !fellBack && settings.directPlay != DirectPlayMode.Never,
         forceDirect = !fellBack && settings.directPlay == DirectPlayMode.Forced,
+        copyVideo = StreamType.Video !in encoded,
+        copyAudio = StreamType.Audio !in encoded,
     )
 
     /** What was played and how, for the diagnostic report (`SPEC.md` § 4.19). */
@@ -1127,6 +1137,7 @@ class PlayerViewModel(
 
     override fun retry() {
         fellBack = false
+        encoded = emptySet()
         restart()
     }
 

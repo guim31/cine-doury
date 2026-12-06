@@ -122,6 +122,35 @@ class JellyfinTranscodeIntegrationTest {
         }
 
     @Test
+    fun `after the decoder failed on a stream, the fallback encodes that one again (L5)`() =
+        runTest(timeout = 5.minutes) {
+            val source = source()
+            val film = source.banquise()
+            // Without direct play alone, the Shield would get the same HEVC and the same E-AC3, copied.
+            val copied = ffmpeg(source.playback.playbackInfo(PlaybackInfoRequest(film.id, shield, allowDirect = false)))
+            assertTrue(VIDEO_COPY in copied, copied)
+            assertTrue(AUDIO_COPY.containsMatchIn(copied), copied)
+            // The video decoder failed: the video is encoded again, the audio still copied.
+            val video =
+                ffmpeg(
+                    source.playback.playbackInfo(
+                        PlaybackInfoRequest(film.id, shield, allowDirect = false, copyVideo = false),
+                    ),
+                )
+            assertFalse(VIDEO_COPY in video, video)
+            assertTrue(AUDIO_COPY.containsMatchIn(video), video)
+            // The audio track (5xxx, the amplifier refused it): the audio encoded again, the video copied.
+            val audio =
+                ffmpeg(
+                    source.playback.playbackInfo(
+                        PlaybackInfoRequest(film.id, shield, allowDirect = false, copyAudio = false),
+                    ),
+                )
+            assertTrue(VIDEO_COPY in audio, audio)
+            assertFalse(AUDIO_COPY.containsMatchIn(audio), audio)
+        }
+
+    @Test
     fun `the Shield plays the file directly`() =
         runTest {
             val source = source()
@@ -192,6 +221,8 @@ class JellyfinTranscodeIntegrationTest {
         private val USER = System.getenv("JELLYFIN_ADMIN_USER") ?: "admin"
         private val PASSWORD = System.getenv("JELLYFIN_ADMIN_PASSWORD") ?: "cinedoury-test"
         private const val DEVICE = "cine-doury-transcode-test"
+        private const val VIDEO_COPY = "-codec:v:0 copy"
+        private val AUDIO_COPY = Regex("""-(codec|c):a(:0)? copy""")
         private const val TITLE = "Banquise"
         private const val FOLDER = "films/Banquise (2021)"
         private const val READ_TIMEOUT = 60_000

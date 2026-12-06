@@ -82,8 +82,9 @@ internal class JellyfinPlaybackSource(
                             enableDirectPlay = request.allowDirect,
                             enableDirectStream = request.allowDirect,
                             enableTranscoding = true,
-                            allowVideoStreamCopy = true,
-                            allowAudioStreamCopy = true,
+                            // Not the stream the decoder of the device failed on (L5): the same bytes would fail again.
+                            allowVideoStreamCopy = request.copyVideo,
+                            allowAudioStreamCopy = request.copyAudio,
                             autoOpenLiveStream = true,
                         ),
                     ).content

@@ -239,6 +239,9 @@ class PlayerGenerationTest {
         source.playback.gate = CompletableDeferred()
         fake.events.tryEmit(PlayerEvent.Failed(PlaybackFailure.Decoder, "no decoder", StreamType.Video))
         waitUntil("the fallback asked") { source.playback.requests.size == 2 }
+        // L5: the video the decoder failed on is encoded again, not copied into the segments.
+        val fallback = source.playback.requests[1]
+        assertTrue(!fallback.allowDirect && !fallback.copyVideo && fallback.copyAudio, "$fallback")
         fake.events.tryEmit(PlayerEvent.Failed(PlaybackFailure.Decoder, "no decoder again", StreamType.Video))
         settle()
         assertNull(model.state.value.error)
@@ -247,6 +250,20 @@ class PlayerGenerationTest {
         assertNull(model.state.value.error)
         assertTrue(fake.playing)
         assertEquals(0, fake.stops)
+    }
+
+    @Test
+    fun anAudioTrackRefusedIsEncodedAgainAndTheVideoStillCopied() {
+        play(film)
+        fake.events.tryEmit(PlayerEvent.Failed(PlaybackFailure.Decoder, "AudioTrack init failed", StreamType.Audio))
+        waitUntil("the fallback asked") { source.playback.requests.size == 2 }
+        val fallback = source.playback.requests[1]
+        assertTrue(!fallback.allowDirect && fallback.copyVideo && !fallback.copyAudio, "$fallback")
+        // « Réessayer » starts again from the file as it is.
+        waitUntil("the fallback played") { fake.loads.size == 2 }
+        model.retry()
+        waitUntil("asked again") { source.playback.requests.size == 3 }
+        assertTrue(source.playback.requests[2].let { it.allowDirect && it.copyAudio })
     }
 
     @Test
