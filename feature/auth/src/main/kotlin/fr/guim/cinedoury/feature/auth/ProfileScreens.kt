@@ -291,12 +291,7 @@ private fun PinStatus(
             Text(text = state.profile.user.name, style = CineTheme.typography.title2, color = CineTheme.colors.text)
         }
         PinDots(filled = state.digits.length, error = state.message != null, modifier = Modifier.testTag("pin-dots"))
-        val message =
-            when (state.message) {
-                PinMessage.Wrong -> stringResource(R.string.pin_wrong)
-                PinMessage.Mismatch -> stringResource(R.string.pin_mismatch)
-                null -> ""
-            }
+        val message = state.messageText().orEmpty()
         Text(
             text = message,
             style = CineTheme.typography.caption,

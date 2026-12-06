@@ -333,4 +333,5 @@
     <string name="mobile_local_only">Adresse locale seulement</string>
     <string name="mobile_local_only_off">Désactivé\u00A0: le téléphone passe toujours par l\'adresse à distance (https), même à la maison. Votre connexion n\'y passe jamais en clair.</string>
     <string name="mobile_local_only_on">Activé\u00A0: le téléphone utilise l\'adresse locale, en clair, et le serveur est injoignable hors de la maison. À choisir seulement si l\'adresse à distance ne répond pas depuis la maison.</string>
+    <string name="forget_server_admin_only">Réservé à un administrateur du serveur : cela déconnecte tous les profils de cette télévision.</string>
 </resources>

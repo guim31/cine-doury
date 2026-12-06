@@ -1,9 +1,13 @@
 package fr.guim.cinedoury.core.data
 
+import fr.guim.cinedoury.core.data.home.ProfileKey
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
+import fr.guim.cinedoury.core.data.security.PinCheck
+import fr.guim.cinedoury.core.data.security.PinThrottle
 import fr.guim.cinedoury.core.data.server.AddressResolver
 import fr.guim.cinedoury.core.model.ImageRef
 import fr.guim.cinedoury.core.model.User
+import fr.guim.cinedoury.core.model.UserId
 import fr.guim.cinedoury.core.source.Credentials
 import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.QuickConnectRequest
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Where the app opens (`SPEC.md` § 4.7). */
@@ -57,6 +62,7 @@ class SessionManager(
     private val profiles: ProfileRepository,
     private val preferences: AppPreferences,
     private val resolver: AddressResolver,
+    private val clock: () -> Instant = Instant::now,
     /** Forgets what is cached for a user signed out, or (null user) for a forgotten server. */
     private val forgetCache: suspend (serverId: String, userId: String?) -> Unit = { _, _ -> },
 ) {
@@ -208,10 +214,66 @@ class SessionManager(
         currentSession.value = ActiveSession(connection, profile, session, connector.open(session))
     }
 
+    /**
+     * Checks the PIN of [profile] (S4): after [PinThrottle.FREE_ATTEMPTS] wrong ones in a row, a wait
+     * that grows, kept on the device; while it lasts, no PIN is even checked.
+     */
     suspend fun checkPin(
         profile: Profile,
         pin: String,
-    ): Boolean = profiles.checkPin(profile, pin)
+    ): PinCheck {
+        val key = ProfileKey(profile.serverId, profile.user.id.value)
+        val (failures, until) = preferences.pinFailures(key)
+        val now = clock()
+        PinThrottle.lockedUntil(until, now)?.let { return PinCheck.Locked(it) }
+        if (profiles.checkPin(profile, pin)) {
+            if (failures != 0 || until != null) preferences.setPinFailures(key, 0, null)
+            return PinCheck.Right
+        }
+        val count = failures + 1
+        val wait = PinThrottle.waitAfter(count)
+        val lockedUntil = if (wait.isPositive()) now.plusMillis(wait.inWholeMilliseconds) else null
+        preferences.setPinFailures(key, count, lockedUntil)
+        FailureLog.warn("Wrong PIN ($count in a row)")
+        return PinCheck.Wrong(lockedUntil)
+    }
+
+    /** When the wait of [profile] after wrong PINs ends; null when it may type its PIN now (S4). */
+    suspend fun pinLockedUntil(profile: Profile): Instant? {
+        val (_, until) = preferences.pinFailures(ProfileKey(profile.serverId, profile.user.id.value))
+        return PinThrottle.lockedUntil(until, clock())
+    }
+
+    /** The time of the waits after wrong PINs (S4). */
+    fun now(): Instant = clock()
+
+    private var pinConfirmedAt: Pair<UserId, Instant>? = null
+
+    /**
+     * The PIN of the open profile, typed again before a deletion of files (S4): right, it allows the
+     * deletions of the next [DELETION_WINDOW_SECONDS] seconds ([mayDelete]).
+     */
+    suspend fun confirmPin(pin: String): PinCheck {
+        val active = checkNotNull(currentSession.value) { "No open profile" }
+        return checkPin(active.profile, pin).also {
+            if (it == PinCheck.Right) pinConfirmedAt = active.profile.user.id to clock()
+        }
+    }
+
+    /** Whether the open profile must type its PIN before deleting files (S4). */
+    fun deletionNeedsPin(): Boolean = currentSession.value?.profile?.hasPin == true
+
+    /** Whether the open profile may delete files now: no PIN, or its PIN typed a moment ago (S4). */
+    fun mayDelete(): Boolean {
+        val profile = currentSession.value?.profile ?: return false
+        if (!profile.hasPin) return true
+        val (user, at) = pinConfirmedAt ?: return false
+        val elapsed =
+            java.time.Duration
+                .between(at, clock())
+                .seconds
+        return user == profile.user.id && elapsed in 0..DELETION_WINDOW_SECONDS
+    }
 
     suspend fun setPin(
         profile: Profile,
@@ -224,6 +286,7 @@ class SessionManager(
     /** Leaves the open profile, for the profile picker. */
     fun leaveProfile() {
         currentSession.value = null
+        pinConfirmedAt = null
     }
 
     /**
@@ -254,9 +317,19 @@ class SessionManager(
         currentSession.value = null
     }
 
-    /** Signs every profile out and forgets the server in use, its addresses and its profiles. */
+    /**
+     * Signs every profile out and forgets the server in use, its addresses and its profiles. Only an
+     * administrator of the server may (S4): it signs out the other profiles of the device too.
+     */
     suspend fun forgetServer() {
         val connection = currentConnection.value ?: return
+        if (currentSession.value
+                ?.profile
+                ?.user
+                ?.isAdministrator != true
+        ) {
+            throw SourceException.Forbidden()
+        }
         profiles.observe(connection.server.id).first().filter { it.isSignedIn }.forEach { profile ->
             profiles.session(profile, connection.address)?.let { endQuietly(it) }
         }
@@ -365,6 +438,11 @@ class SessionManager(
     }
 
     private fun requireConnection(): Connection = checkNotNull(currentConnection.value) { "No server in use" }
+
+    companion object {
+        /** How long a PIN typed again allows deletions (S4). */
+        const val DELETION_WINDOW_SECONDS = 120L
+    }
 }
 
 /** Whether the server answers at one of its addresses (F, M2). */

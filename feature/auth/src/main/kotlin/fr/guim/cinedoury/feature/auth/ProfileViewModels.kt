@@ -5,15 +5,20 @@ import androidx.lifecycle.viewModelScope
 import fr.guim.cinedoury.core.data.ConnectionMode
 import fr.guim.cinedoury.core.data.Profile
 import fr.guim.cinedoury.core.data.SessionManager
+import fr.guim.cinedoury.core.data.security.PinCheck
 import fr.guim.cinedoury.core.data.security.PinHasher
 import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.ui.Events
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.Instant
 
 data class ProfilesState(
     val profiles: List<Profile> = emptyList(),
@@ -107,6 +112,9 @@ enum class PinPurpose {
 enum class PinMessage {
     Wrong,
     Mismatch,
+
+    /** Too many wrong PINs: a wait ([PinState.waitSeconds]) before the next one (S4). */
+    Locked,
 }
 
 data class PinState(
@@ -116,6 +124,8 @@ data class PinState(
     /** [PinPurpose.Create]: the second entry, to confirm. */
     val confirming: Boolean = false,
     val message: PinMessage? = null,
+    /** [PinMessage.Locked]: the seconds left before a PIN may be typed again. */
+    val waitSeconds: Long = 0,
 )
 
 /** The four-digit PIN of a profile, local to this device (`SPEC.md` § 4.7). */
@@ -130,35 +140,49 @@ class PinViewModel(
     /** The profile opened, or the PIN changed. */
     val done = Events<Unit>()
     private var first: String? = null
+    private var countdown: Job? = null
+
+    init {
+        // A wait left by wrong PINs, here or before a restart (S4).
+        if (purpose != PinPurpose.Create) {
+            viewModelScope.launch { sessions.pinLockedUntil(profile)?.let(::locked) }
+        }
+    }
 
     fun digit(value: Char) {
         val current = mutableState.value
+        if (current.message == PinMessage.Locked) return
         if (current.digits.length >= PinHasher.PIN_DIGITS || value !in '0'..'9') return
         val digits = current.digits + value
         mutableState.update { it.copy(digits = digits, message = null) }
         if (digits.length == PinHasher.PIN_DIGITS) complete(digits)
     }
 
-    fun erase() = mutableState.update { it.copy(digits = it.digits.dropLast(1), message = null) }
+    fun erase() =
+        mutableState.update {
+            if (it.message == PinMessage.Locked) it else it.copy(digits = it.digits.dropLast(1), message = null)
+        }
 
     private fun complete(pin: String) {
         val current = mutableState.value
         viewModelScope.launch {
             when (current.purpose) {
                 PinPurpose.Unlock -> {
-                    if (sessions.checkPin(current.profile, pin) && sessions.open(current.profile)) {
+                    val check = sessions.checkPin(current.profile, pin)
+                    if (check == PinCheck.Right && sessions.open(current.profile)) {
                         done.send(Unit)
                     } else {
-                        retry(PinMessage.Wrong)
+                        refused(check)
                     }
                 }
 
                 PinPurpose.Remove -> {
-                    if (sessions.checkPin(current.profile, pin)) {
+                    val check = sessions.checkPin(current.profile, pin)
+                    if (check == PinCheck.Right) {
                         sessions.setPin(current.profile, null)
                         done.send(Unit)
                     } else {
-                        retry(PinMessage.Wrong)
+                        refused(check)
                     }
                 }
 
@@ -190,4 +214,33 @@ class PinViewModel(
     }
 
     private fun retry(message: PinMessage) = mutableState.update { it.copy(digits = "", message = message) }
+
+    private fun refused(check: PinCheck) {
+        val until =
+            when (check) {
+                is PinCheck.Locked -> check.until
+                is PinCheck.Wrong -> check.lockedUntil
+                PinCheck.Right -> null
+            }
+        if (until == null) retry(PinMessage.Wrong) else locked(until)
+    }
+
+    /** No PIN until [until]: the seconds left, counted down, then the pad again. */
+    private fun locked(until: Instant) {
+        val seconds = (Duration.between(sessions.now(), until).toMillis() + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
+        if (seconds <= 0) return
+        countdown?.cancel()
+        countdown =
+            viewModelScope.launch {
+                for (left in seconds downTo 1) {
+                    mutableState.update { it.copy(digits = "", message = PinMessage.Locked, waitSeconds = left) }
+                    delay(MILLIS_PER_SECOND)
+                }
+                mutableState.update { it.copy(message = null, waitSeconds = 0) }
+            }
+    }
+
+    private companion object {
+        const val MILLIS_PER_SECOND = 1_000L
+    }
 }

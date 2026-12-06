@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import fr.guim.cinedoury.core.data.StartupMode
@@ -181,6 +182,39 @@ class AppPreferences(
 
     suspend fun setLastUpdateCheck(at: Instant) {
         store.edit { it[LAST_UPDATE_CHECK] = at.toEpochMilli() }
+    }
+
+    /** The wrong PINs in a row of [profile] on this device, and the end of its wait (S4). */
+    suspend fun pinFailures(profile: ProfileKey): Pair<Int, Instant?> {
+        val prefs = store.data.first()
+        val keys = PinKeys(profile)
+        return (prefs[keys.failures] ?: 0) to prefs[keys.lockedUntil]?.let(Instant::ofEpochMilli)
+    }
+
+    suspend fun setPinFailures(
+        profile: ProfileKey,
+        failures: Int,
+        lockedUntil: Instant?,
+    ) {
+        val keys = PinKeys(profile)
+        store.edit { prefs ->
+            if (failures == 0) prefs.remove(keys.failures) else prefs[keys.failures] = failures
+            if (lockedUntil ==
+                null
+            ) {
+                prefs.remove(keys.lockedUntil)
+            } else {
+                prefs[keys.lockedUntil] = lockedUntil.toEpochMilli()
+            }
+        }
+    }
+
+    private class PinKeys(
+        profile: ProfileKey,
+    ) {
+        private val suffix = "@${profile.serverId}/${profile.userId}"
+        val failures = intPreferencesKey("pin_failures$suffix")
+        val lockedUntil = longPreferencesKey("pin_locked_until$suffix")
     }
 
     suspend fun setIgnoredVersion(version: String?) {

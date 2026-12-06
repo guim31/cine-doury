@@ -75,8 +75,10 @@ import fr.guim.cinedoury.feature.home.HomeRoute
 import fr.guim.cinedoury.feature.home.HomeSettingsRoute
 import fr.guim.cinedoury.feature.library.LibraryNavigation
 import fr.guim.cinedoury.feature.library.LibraryRoute
+import fr.guim.cinedoury.feature.manage.DeletionPin
 import fr.guim.cinedoury.feature.manage.IdentifyRoute
 import fr.guim.cinedoury.feature.manage.ImagesRoute
+import fr.guim.cinedoury.feature.manage.LocalDeletionPin
 import fr.guim.cinedoury.feature.manage.ProblemsRoute
 import fr.guim.cinedoury.feature.player.DeviceProfileRoute
 import fr.guim.cinedoury.feature.player.PlayerRoute
@@ -133,6 +135,8 @@ fun CineApp(
         if (updates.checkAtStart() && navigator.current.route == Route.Home) navigator.push(Route.Update)
     }
     val quickActions = remember { GlobalContext.getOrNull()?.getOrNull<QuickActions>() }
+    // The PIN of the open profile, typed again before files are deleted (S4).
+    val deletionPin = remember { GlobalContext.getOrNull()?.getOrNull<DeletionPin>() }
     val saveable = rememberSaveableStateHolder()
     navigator.onRemoved = { saveable.removeState(it.id) }
     // The activity goes (or is made again: the navigator with it): the view models of its screens too (Y).
@@ -173,6 +177,7 @@ fun CineApp(
                 LocalUserGestures provides gestures,
                 // « Vu » and favourites from the menu of a card (essai réel 5).
                 LocalQuickActions provides quickActions,
+                LocalDeletionPin provides deletionPin,
                 // Kept for the screen: it remembers which of its cards had the focus last.
                 LocalSharedElements provides
                     remember { SharedElements(this@SharedTransitionLayout, this@AnimatedContent) },

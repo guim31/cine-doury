@@ -1026,13 +1026,24 @@ private fun networkItems(
             key = "server",
             title = stringResource(R.string.section_server, server.name, server.version),
         ),
-        SettingItem.Action(
-            key = "forget-server",
-            title = stringResource(R.string.forget_server),
-            description = stringResource(R.string.forget_server_description),
-            destructive = true,
-            onClick = callbacks.onForget,
-        ),
+        // It signs out every profile of the device: an administrator of the server only (S4).
+        if (state.session.profile.user.isAdministrator) {
+            SettingItem.Action(
+                key = "forget-server",
+                title = stringResource(R.string.forget_server),
+                description = stringResource(R.string.forget_server_description),
+                destructive = true,
+                onClick = callbacks.onForget,
+            )
+        } else {
+            SettingItem.Action(
+                key = "forget-server",
+                title = stringResource(R.string.forget_server),
+                description = stringResource(R.string.forget_server_admin_only),
+                // Nothing happens: the line says who may.
+                onClick = {},
+            )
+        },
     )
 }
 
