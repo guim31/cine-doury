@@ -62,10 +62,17 @@ class SearchRepository(
     private val dao: SearchDao,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** Every indexed title of [serverId], ready for [local], again whenever the index changes. */
-    fun titles(serverId: String): Flow<List<IndexedTitle>> =
+    /**
+     * Every title of the index of [userId] on [serverId], ready for [local], again whenever the index
+     * changes. Never another profile's (U8): a profile with a parental limit would see, before the
+     * server answers, titles it may not open.
+     */
+    fun titles(
+        serverId: String,
+        userId: String,
+    ): Flow<List<IndexedTitle>> =
         dao
-            .observeTitles(serverId)
+            .observeTitles(serverId, userId)
             .distinctUntilChanged()
             .map { rows ->
                 rows.map { row ->

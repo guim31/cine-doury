@@ -12,15 +12,19 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * A film or a series in the local title index (`SPEC.md` § 4.12): its titles for the instant search,
- * and what its card shows before the server confirms it. Per server, like the technical index.
+ * and what its card shows before the server confirms it. Per server **and per profile** (audit de
+ * l'interface, U8): a profile with a parental limit sees only what the server lets it see, so the
+ * index of another profile would show it titles it may not open, before the server answers.
  */
 @Entity(
     tableName = "search_titles",
-    primaryKeys = ["server_id", "item_id"],
-    indices = [Index(value = ["server_id", "library_id"])],
+    primaryKeys = ["server_id", "user_id", "item_id"],
+    indices = [Index(value = ["server_id", "user_id", "library_id"])],
 )
 data class SearchTitleEntity(
     @ColumnInfo(name = "server_id") val serverId: String,
+    /** The profile whose rights filled the row (U8); empty only in rows of the version 5, dropped. */
+    @ColumnInfo(name = "user_id", defaultValue = "''") val userId: String,
     @ColumnInfo(name = "item_id") val itemId: String,
     @ColumnInfo(name = "library_id") val libraryId: String,
     /** `Movie` or `Series`. */
@@ -37,10 +41,11 @@ data class SearchTitleEntity(
     @ColumnInfo(name = "indexed_at") val indexedAt: Long,
 )
 
-/** Where the title index of a library stands. */
-@Entity(tableName = "search_state", primaryKeys = ["server_id", "library_id"])
+/** Where the title index of a library stands, for a profile (U8). */
+@Entity(tableName = "search_state", primaryKeys = ["server_id", "user_id", "library_id"])
 data class SearchStateEntity(
     @ColumnInfo(name = "server_id") val serverId: String,
+    @ColumnInfo(name = "user_id", defaultValue = "''") val userId: String,
     @ColumnInfo(name = "library_id") val libraryId: String,
     /** When the last read started (ms). */
     @ColumnInfo(name = "synced_at") val syncedAt: Long,
@@ -70,8 +75,11 @@ abstract class SearchDao {
     @Upsert
     abstract suspend fun upsert(titles: List<SearchTitleEntity>)
 
-    @Query("SELECT * FROM search_titles WHERE server_id = :serverId")
-    abstract fun observeTitles(serverId: String): Flow<List<SearchTitleEntity>>
+    @Query("SELECT * FROM search_titles WHERE server_id = :serverId AND user_id = :userId")
+    abstract fun observeTitles(
+        serverId: String,
+        userId: String,
+    ): Flow<List<SearchTitleEntity>>
 
     /** Forgets titles deleted on the server, at once (the next update would find it too). */
     @Query("DELETE FROM search_titles WHERE server_id = :serverId AND item_id IN (:itemIds)")
@@ -80,38 +88,75 @@ abstract class SearchDao {
         itemIds: List<String>,
     )
 
-    @Query("SELECT COUNT(*) FROM search_titles WHERE server_id = :serverId AND library_id = :libraryId")
+    @Query(
+        """
+        SELECT COUNT(*) FROM search_titles
+        WHERE server_id = :serverId AND user_id = :userId AND library_id = :libraryId
+        """,
+    )
     abstract suspend fun count(
         serverId: String,
+        userId: String,
         libraryId: String,
     ): Int
 
-    @Query("SELECT * FROM search_state WHERE server_id = :serverId AND library_id = :libraryId")
+    @Query("SELECT * FROM search_state WHERE server_id = :serverId AND user_id = :userId AND library_id = :libraryId")
     abstract suspend fun state(
         serverId: String,
+        userId: String,
         libraryId: String,
     ): SearchStateEntity?
 
     @Upsert
     abstract suspend fun saveState(state: SearchStateEntity)
 
-    @Query("DELETE FROM search_titles WHERE server_id = :serverId AND library_id = :libraryId AND indexed_at < :before")
+    @Query(
+        """
+        DELETE FROM search_titles
+        WHERE server_id = :serverId AND user_id = :userId AND library_id = :libraryId AND indexed_at < :before
+        """,
+    )
     abstract suspend fun dropUnseen(
         serverId: String,
+        userId: String,
         libraryId: String,
         before: Long,
     )
 
-    @Query("DELETE FROM search_titles WHERE server_id = :serverId AND library_id NOT IN (:keep)")
+    @Query("DELETE FROM search_titles WHERE server_id = :serverId AND user_id = :userId AND library_id NOT IN (:keep)")
     abstract suspend fun dropLibrariesExcept(
         serverId: String,
+        userId: String,
         keep: List<String>,
     )
 
-    @Query("DELETE FROM search_state WHERE server_id = :serverId AND library_id NOT IN (:keep)")
+    @Query("DELETE FROM search_state WHERE server_id = :serverId AND user_id = :userId AND library_id NOT IN (:keep)")
     abstract suspend fun dropStatesExcept(
         serverId: String,
+        userId: String,
         keep: List<String>,
+    )
+
+    /** Forgets the title index of one profile (signed out: what it could see is not kept). */
+    @Transaction
+    open suspend fun clearProfile(
+        serverId: String,
+        userId: String,
+    ) {
+        clearProfileTitles(serverId, userId)
+        clearProfileStates(serverId, userId)
+    }
+
+    @Query("DELETE FROM search_titles WHERE server_id = :serverId AND user_id = :userId")
+    protected abstract suspend fun clearProfileTitles(
+        serverId: String,
+        userId: String,
+    )
+
+    @Query("DELETE FROM search_state WHERE server_id = :serverId AND user_id = :userId")
+    protected abstract suspend fun clearProfileStates(
+        serverId: String,
+        userId: String,
     )
 
     @Query(

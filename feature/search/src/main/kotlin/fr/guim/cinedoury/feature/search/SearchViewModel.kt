@@ -177,7 +177,11 @@ class SearchViewModel(
         val titles: List<IndexedTitle>,
         val libraries: Set<LibraryId>,
         val requests: MediaRequests?,
-    )
+    ) {
+        /** The same search as [other], whatever the titles of the index. */
+        fun sameSearch(other: Run): Boolean =
+            input == other.input && libraries == other.libraries && requests == other.requests
+    }
 
     private data class Input(
         val query: String,
@@ -228,7 +232,12 @@ class SearchViewModel(
                     .distinctUntilChanged()
             viewModelScope.launch { suggest(active) }
             viewModelScope.launch {
-                combine(input, search.titles(profile.serverId), libraries, requests) { query, titles, shown, client ->
+                combine(
+                    input,
+                    search.titles(profile.serverId, profile.userId),
+                    libraries,
+                    requests,
+                ) { query, titles, shown, client ->
                     Run(query, titles, shown, client)
                 }.collectLatest { run(active, it) }
             }
@@ -247,16 +256,23 @@ class SearchViewModel(
         }
     }
 
+    /** The last search the server completed: a new page of the index alone does not run it again. */
+    private var completed: Run? = null
+
     private suspend fun run(
         active: ActiveSession,
         run: Run,
     ) {
+        // The index writes a page at a time while it fills: the results stayed, then flickered and took
+        // the focus at each page (audit de l'interface). The next query reads the new titles.
+        if (completed?.sameSearch(run) == true) return
+        completed = null
         val input = run.input
         val genre = input.genre
         when {
             genre != null -> {
                 local.update { it.copy(rows = emptyList(), pending = true, error = null) }
-                serverStep { search.byGenre(active.library, genre) }
+                if (serverStep { search.byGenre(active.library, genre) }) completed = run
             }
 
             input.query.isBlank() -> {
@@ -276,25 +292,28 @@ class SearchViewModel(
                 delay(DEBOUNCE_MILLIS)
                 coroutineScope {
                     run.requests?.let { client -> launch { askSeerr(client, input.query) } }
-                    serverStep { search.complete(active.library, input.query, found) }
+                    if (serverStep { search.complete(active.library, input.query, found) }) completed = run
                 }
             }
         }
     }
 
-    private suspend fun serverStep(block: suspend () -> List<SearchHit>) {
+    /** The server's results on screen; false when it failed (the local ones stay, with the error). */
+    private suspend fun serverStep(block: suspend () -> List<SearchHit>): Boolean =
         try {
             val hits = block()
             local.update { state ->
                 val rows = SearchRanking.rows(hits)
                 state.copy(rows = rows, pending = false, error = null, requests = state.requests?.notIn(rows))
             }
+            true
         } catch (_: SourceException.Unauthorized) {
             ended()
+            false
         } catch (failure: SourceException) {
             local.update { it.copy(pending = false, error = failure) }
+            false
         }
-    }
 
     private suspend fun askSeerr(
         client: MediaRequests,

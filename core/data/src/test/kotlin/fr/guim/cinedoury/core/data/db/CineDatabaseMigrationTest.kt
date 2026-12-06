@@ -124,7 +124,7 @@ class CineDatabaseMigrationTest {
             val database = Room.databaseBuilder(context, CineDatabase::class.java, "migration-3.db").build()
             try {
                 assertEquals("Kids", database.index().icon("home", "films"))
-                assertEquals(0, database.search().count("home", "films"))
+                assertEquals(0, database.search().count("home", "u1", "films"))
                 val search = SearchRepository(database.search())
                 assertEquals(emptyList(), search.recent(ProfileKey("home", "u1")).first())
             } finally {
@@ -167,12 +167,46 @@ class CineDatabaseMigrationTest {
         }
 
     @Test
+    fun `version 5 drops its title index in version 6, now per profile, and keeps the recent searches`() =
+        runTest {
+            create("migration-5.db", 5).use { v5 ->
+                v5.execSQL(
+                    """
+                    INSERT INTO search_titles (server_id, item_id, library_id, kind, title, original_title,
+                    sort_title, year, date_added, `primary`, backdrop, indexed_at)
+                    VALUES ('home', 'adult', 'films', 'Movie', 'Pour les grands', NULL, NULL, 2001, NULL, NULL, NULL, 1)
+                    """.trimIndent(),
+                )
+                v5.execSQL(
+                    "INSERT INTO search_state (server_id, library_id, synced_at, full_sync_at) " +
+                        "VALUES ('home', 'films', 1, 1)",
+                )
+                v5.execSQL(
+                    "INSERT INTO recent_searches (server_id, user_id, normalized, text, used_at) " +
+                        "VALUES ('home', 'u1', 'phare', 'Phare', 1)",
+                )
+            }
+            val database = Room.databaseBuilder(context, CineDatabase::class.java, "migration-5.db").build()
+            try {
+                // Filled by whichever profile was open: dropped, each profile fills its own (U8).
+                assertEquals(0, database.search().count("home", "", "films"))
+                assertEquals(null, database.search().state("home", "", "films"))
+                assertEquals(
+                    listOf("Phare"),
+                    SearchRepository(database.search()).recent(ProfileKey("home", "u1")).first(),
+                )
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
     fun `the exported schema is the one of the code`() {
         val latest =
             File("schemas/${CineDatabase::class.java.name}").listFiles().orEmpty().maxOf {
                 it.nameWithoutExtension.toInt()
             }
-        assertEquals(5, latest, "export the schema of the new version (CineDatabase.version)")
+        assertEquals(6, latest, "export the schema of the new version (CineDatabase.version)")
     }
 
     @Test
