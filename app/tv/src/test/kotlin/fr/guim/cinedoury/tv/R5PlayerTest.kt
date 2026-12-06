@@ -182,7 +182,7 @@ class R5PlayerTest {
         assertEquals(episodes[1].id, model.state.value.item.id, "the next episode started before the end")
         // The end of the episode starts the next one.
         fake.position = runtime
-        fake.events.tryEmit(PlayerEvent.Ended)
+        fake.events.tryEmit(PlayerEvent.Ended())
         loaded(episodes[2])
     }
 

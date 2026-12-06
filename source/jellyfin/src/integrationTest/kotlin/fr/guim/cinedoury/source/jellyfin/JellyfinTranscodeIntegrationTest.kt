@@ -74,7 +74,7 @@ class JellyfinTranscodeIntegrationTest {
             val source = source()
             val film = source.banquise()
             val stream = source.playback.playbackInfo(PlaybackInfoRequest(film.id, sdr))
-            assertEquals(PlayMethod.Transcode, stream.method, stream.url)
+            assertEquals(PlayMethod.Transcode, stream.method, "${stream.url} ${stream.source.video}")
             assertTrue(TranscodeReason.VideoRangeTypeNotSupported in stream.reasons, stream.reasons.toString())
             assertFalse(PlaybackFallback.wantsTs(stream), "the video is encoded again: nothing to ask in TS")
             assertEquals("1920", stream.param("MaxWidth"))
@@ -101,7 +101,7 @@ class JellyfinTranscodeIntegrationTest {
             val source = source()
             val film = source.banquise()
             val stream = source.playback.playbackInfo(PlaybackInfoRequest(film.id, sdr, maxBitrate = 40_000_000))
-            assertEquals(PlayMethod.Transcode, stream.method)
+            assertEquals(PlayMethod.Transcode, stream.method, "${stream.source.video}")
             assertEquals("1920", stream.param("MaxWidth"))
             assertTrue((stream.param("VideoBitrate")?.toInt() ?: 0) > 20_000_000, stream.url)
         }
@@ -119,6 +119,35 @@ class JellyfinTranscodeIntegrationTest {
             val command = ffmpeg(stream)
             assertTrue("-codec:v:0 copy" in command, command)
             assertFalse("scale=" in command, command)
+        }
+
+    @Test
+    fun `after the decoder failed on a stream, the fallback encodes that one again (L5)`() =
+        runTest(timeout = 5.minutes) {
+            val source = source()
+            val film = source.banquise()
+            // Without direct play alone, the Shield would get the same HEVC and the same E-AC3, copied.
+            val copied = ffmpeg(source.playback.playbackInfo(PlaybackInfoRequest(film.id, shield, allowDirect = false)))
+            assertTrue(VIDEO_COPY in copied, copied)
+            assertTrue(AUDIO_COPY.containsMatchIn(copied), copied)
+            // The video decoder failed: the video is encoded again, the audio still copied.
+            val video =
+                ffmpeg(
+                    source.playback.playbackInfo(
+                        PlaybackInfoRequest(film.id, shield, allowDirect = false, copyVideo = false),
+                    ),
+                )
+            assertFalse(VIDEO_COPY in video, video)
+            assertTrue(AUDIO_COPY.containsMatchIn(video), video)
+            // The audio track (5xxx, the amplifier refused it): the audio encoded again, the video copied.
+            val audio =
+                ffmpeg(
+                    source.playback.playbackInfo(
+                        PlaybackInfoRequest(film.id, shield, allowDirect = false, copyAudio = false),
+                    ),
+                )
+            assertTrue(VIDEO_COPY in audio, audio)
+            assertFalse(AUDIO_COPY.containsMatchIn(audio), audio)
         }
 
     @Test
@@ -142,6 +171,8 @@ class JellyfinTranscodeIntegrationTest {
     private suspend fun ffmpeg(stream: PlaybackStream): String =
         withContext(Dispatchers.IO) {
             val headers = stream.headers
+            // The logs before this transcoding: two in the same second share the date of their name (L5).
+            val before = logs(headers)
             val master = read(stream.url, headers)
             val base = stream.url.substringBefore("master.m3u8")
             val variant = master.lines().first { it.isNotBlank() && !it.startsWith("#") }
@@ -150,10 +181,8 @@ class JellyfinTranscodeIntegrationTest {
             read(base + segment, headers)
             val playSession = checkNotNull(stream.playSessionId)
             try {
-                // « FFmpeg.Transcode-<date>_<item>_<id>.log », « FFmpeg.DirectStream-… » for a copied video.
-                val logs = Regex(""""Name":"(FFmpeg\.[A-Za-z]+-[^"]+)"""").findAll(read("$url/System/Logs", headers))
-                logs
-                    .map { it.groupValues[1] }
+                logs(headers)
+                    .filterNot { it in before }
                     .sortedByDescending { it.substringAfter('-') }
                     .map { read("$url/System/Logs/Log?name=${URLEncoder.encode(it, "UTF-8")}", headers) }
                     .first { TITLE in it }
@@ -163,6 +192,13 @@ class JellyfinTranscodeIntegrationTest {
                 send("DELETE", "$url/Videos/ActiveEncodings?deviceId=$DEVICE&playSessionId=$playSession", headers)
             }
         }
+
+    /** « FFmpeg.Transcode-<date>_<item>_<id>.log », « FFmpeg.DirectStream-… » for a copied video. */
+    private fun logs(headers: Map<String, String>): List<String> =
+        Regex(""""Name":"(FFmpeg\.[A-Za-z]+-[^"]+)"""")
+            .findAll(read("$url/System/Logs", headers))
+            .map { it.groupValues[1] }
+            .toList()
 
     private fun read(
         address: String,
@@ -192,6 +228,8 @@ class JellyfinTranscodeIntegrationTest {
         private val USER = System.getenv("JELLYFIN_ADMIN_USER") ?: "admin"
         private val PASSWORD = System.getenv("JELLYFIN_ADMIN_PASSWORD") ?: "cinedoury-test"
         private const val DEVICE = "cine-doury-transcode-test"
+        private const val VIDEO_COPY = "-codec:v:0 copy"
+        private val AUDIO_COPY = Regex("""-(codec|c):a(:0)? copy""")
         private const val TITLE = "Banquise"
         private const val FOLDER = "films/Banquise (2021)"
         private const val READ_TIMEOUT = 60_000
@@ -234,7 +272,10 @@ class JellyfinTranscodeIntegrationTest {
                     "WP(15635,16450)L(10000000,1):max-cll=1000,400"
             val input = "-f lavfi -i testsrc2=size=3840x1608:rate=2:duration=12"
             val silence = "-f lavfi -i anullsrc=channel_layout=5.1:sample_rate=48000 -t 12 -map 0:v -map 1:a"
-            val video = "-vf format=yuv420p10le -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le"
+            // The colours on the frames too: ffmpeg 8 (Ubuntu 26.04 runners) no longer writes those of the
+            // output options alone, and the film came out SDR.
+            val frames = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
+            val video = "-vf format=yuv420p10le,$frames -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le"
             val colours = "-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -c:a eac3 -b:a 384k"
             return listOf("ffmpeg", "-y", "-loglevel", "error") + "$input $silence $video".split(' ') +
                 listOf("-x265-params", x265) + colours.split(' ') + output.path

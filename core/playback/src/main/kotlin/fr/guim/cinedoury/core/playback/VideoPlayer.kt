@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import fr.guim.cinedoury.core.model.MarginStatus
 import fr.guim.cinedoury.core.model.PlaybackFailure
 import fr.guim.cinedoury.core.model.PlaybackStream
+import fr.guim.cinedoury.core.model.StreamType
 import kotlinx.coroutines.flow.Flow
 import kotlin.time.Duration
 
@@ -55,13 +56,27 @@ interface VideoPlayer {
 }
 
 sealed interface PlayerEvent {
-    /** The stream cannot be played: [failure] says what to do next, [detail] goes to « Plus d'infos ». */
+    /**
+     * The stream the player read when it happened (the very object given to [VideoPlayer.load]); null
+     * for « the current one » (tests). What comes from a stream since replaced is dropped (L1, L7).
+     */
+    val stream: PlaybackStream?
+
+    /**
+     * The stream cannot be played: [failure] says what to do next, [detail] goes to « Plus d'infos »,
+     * [track] is the stream whose decoding failed (video or audio), when known: the fallback has the
+     * server encode that one again rather than copy it (L5).
+     */
     data class Failed(
         val failure: PlaybackFailure,
         val detail: String,
+        val track: StreamType? = null,
+        override val stream: PlaybackStream? = null,
     ) : PlayerEvent
 
-    data object Ended : PlayerEvent
+    data class Ended(
+        override val stream: PlaybackStream? = null,
+    ) : PlayerEvent
 }
 
 /** What the player reads now (`FONCTIONNALITES.md` § 5, « Écran d'informations technique »). */

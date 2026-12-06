@@ -1,10 +1,13 @@
 package fr.guim.cinedoury.core.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlaybackException
 import fr.guim.cinedoury.core.model.PlaybackFailure
+import fr.guim.cinedoury.core.model.StreamType
 
 /**
  * What an error of ExoPlayer means for the next step ([fr.guim.cinedoury.core.model.PlaybackFallback]).
@@ -26,6 +29,21 @@ object PlaybackErrors {
             error.errorCode in PARSING_ERRORS -> PlaybackFailure.Format
             error.errorCode in DECODING_ERRORS || error.errorCode in AUDIO_TRACK_ERRORS -> PlaybackFailure.Decoder
             else -> PlaybackFailure.Unknown
+        }
+    }
+
+    /**
+     * The stream whose decoding failed (L5): the format of the renderer in error (4xxx), the audio for an
+     * error of the audio track (5xxx); null when it is not a decoding error, or when it does not say.
+     */
+    fun trackOf(error: PlaybackException): StreamType? {
+        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
+        return when {
+            error.errorCode in AUDIO_TRACK_ERRORS -> StreamType.Audio
+            error.errorCode !in DECODING_ERRORS || mime == null -> null
+            MimeTypes.isVideo(mime) -> StreamType.Video
+            MimeTypes.isAudio(mime) -> StreamType.Audio
+            else -> null
         }
     }
 

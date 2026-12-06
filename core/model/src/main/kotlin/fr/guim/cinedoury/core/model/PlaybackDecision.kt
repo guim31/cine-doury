@@ -76,6 +76,9 @@ enum class TranscodeReason {
  * never (`DirectPlayMode.Never`): the server transcodes.
  * @param forceDirect the file as it is even when the server would not send it so
  * (`DirectPlayMode.Forced`): the profile of the device may be too cautious.
+ * @param copyVideo false after the decoder of the device failed on the video (L5, `SPEC.md` § 4.33):
+ * without direct play, Jellyfin would still copy it into its segments, the same bytes; it encodes it.
+ * @param copyAudio the same for the audio (a decoder, or an amplifier that refused it).
  */
 data class PlaybackInfoRequest(
     val item: ItemId,
@@ -87,6 +90,8 @@ data class PlaybackInfoRequest(
     val maxBitrate: Int? = null,
     val allowDirect: Boolean = true,
     val forceDirect: Boolean = false,
+    val copyVideo: Boolean = true,
+    val copyAudio: Boolean = true,
 )
 
 /**
@@ -238,3 +243,19 @@ object PlaybackFallback {
 
 /** HLS in fMP4 segments (`mp4`), as the server sends a stream to a device that decodes HEVC. */
 val PlaybackStream.fmp4Segments: Boolean get() = isHls && container.equals("mp4", ignoreCase = true)
+
+/**
+ * Whether this stream carries the subtitles [index] whatever its tracks turn out to be (L8): a file the
+ * server serves apart, a track of the file played as it is, the subtitles drawn into this very stream;
+ * null (none) always. Anything else (drawn into the picture for another track, in the segments of the
+ * server) needs another stream.
+ */
+fun PlaybackStream.carriesSubtitles(index: Int?): Boolean {
+    if (index == null) return true
+    return when (delivery(index)?.method) {
+        SubtitleMethod.External -> true
+        SubtitleMethod.Embed -> method == PlayMethod.DirectPlay
+        SubtitleMethod.Encode -> subtitleIndex == index
+        SubtitleMethod.Hls, SubtitleMethod.Drop, null -> false
+    }
+}

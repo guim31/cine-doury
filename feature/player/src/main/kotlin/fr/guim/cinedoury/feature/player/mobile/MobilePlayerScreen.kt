@@ -166,7 +166,7 @@ fun MobilePlayerRoute(
     val player by viewModel.surface.collectAsStateWithLifecycle()
     CollectEvents(viewModel.closed) { onClose() }
     CollectEvents(viewModel.sessionEnded) { onSessionEnded() }
-    KeepScreenOn()
+    KeepScreenOn(state.keepsScreenOn)
     val activity = LocalActivity.current
     var portrait by rememberSaveable { mutableStateOf(false) }
     FullScreen(activity, portrait)

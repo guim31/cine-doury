@@ -167,6 +167,8 @@ val phoneModule =
         single<VideoPlayerFactory> {
             val context = get<Context>()
             val sessions = get<SessionManager>()
+            // Made with the screen of the player, before its first stream: the cache opens meanwhile (L14).
+            val cache = get<PlaybackCache>().also { it.prepare() }
             val memoryClass = context.getSystemService(ActivityManager::class.java).memoryClass
             VideoPlayerFactory { capabilities, settings ->
                 ExoVideoPlayer(
@@ -179,7 +181,7 @@ val phoneModule =
                     buffer = PlayerBuffer.phone(memoryClass),
                     nomad =
                         Nomad(
-                            cache = get(),
+                            cache = cache,
                             network = get(),
                             address = {
                                 sessions.connection.value

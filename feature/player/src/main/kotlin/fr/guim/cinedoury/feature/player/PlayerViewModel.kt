@@ -9,6 +9,7 @@ import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.UserDataUpdates
 import fr.guim.cinedoury.core.data.home.HomeRepository
 import fr.guim.cinedoury.core.data.home.ProfileKey
+import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.tracks.SeriesTracksRepository
 import fr.guim.cinedoury.core.model.DeviceCapabilities
 import fr.guim.cinedoury.core.model.DirectPlayMode
@@ -35,6 +36,7 @@ import fr.guim.cinedoury.core.model.QualityGovernor
 import fr.guim.cinedoury.core.model.SegmentAction
 import fr.guim.cinedoury.core.model.SeriesTracks
 import fr.guim.cinedoury.core.model.StillWatching
+import fr.guim.cinedoury.core.model.StreamType
 import fr.guim.cinedoury.core.model.TrackPreselection
 import fr.guim.cinedoury.core.model.TrackSelection
 import fr.guim.cinedoury.core.model.TrackTraits
@@ -46,6 +48,7 @@ import fr.guim.cinedoury.core.playback.PlayerSettingsStore
 import fr.guim.cinedoury.core.playback.PlayerSnapshot
 import fr.guim.cinedoury.core.playback.VideoPlayer
 import fr.guim.cinedoury.core.playback.VideoPlayerFactory
+import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.GestureLog
 import fr.guim.cinedoury.core.source.LibrarySource
 import fr.guim.cinedoury.core.source.PlaybackLog
@@ -77,6 +80,11 @@ import kotlin.time.Duration.Companion.seconds
  * mobile), and the quality goes down and back up with the margin ([QualityGovernor]); null on the TV.
  * @param tracks the tracks chosen for each series (W, `SPEC.md` § 4.32): an episode starts with them,
  * and a choice made here becomes that of the series.
+ * @param backgroundRelease how long a player stays paused with its screen stopped before it is released
+ * (improvement 1, `SPEC.md` § 4.33): the TV lets go of its buffer and decoders, the server of the session;
+ * it starts again where it stood when the screen comes back. Null: never (the phone keeps its margin).
+ * @param pendingStops the last reports that did not reach the server (L3, `SPEC.md` § 4.33): kept on the
+ * device, sent again when a report arrives, and the position a playback resumes from meanwhile.
  *
  * No sound without a screen (Y, `SPEC.md` § 4.32): the player is made and plays only once the screen
  * says it is started ([onScreenStarted]); it pauses when the screen stops, and is released when the
@@ -95,6 +103,8 @@ class PlayerViewModel(
     private val clock: Clock = Clock.systemUTC(),
     private val network: NetworkMonitor? = null,
     private val tracks: SeriesTracksRepository? = null,
+    private val pendingStops: PendingStops? = null,
+    private val backgroundRelease: Duration? = null,
 ) : ViewModel(),
     PlayerActions {
     private val active: ActiveSession? = sessions.active.value
@@ -115,6 +125,32 @@ class PlayerViewModel(
 
     private var request = request
     private var player: VideoPlayer? = null
+
+    /**
+     * One more at each start, reload, change of episode, error and close (L1, L7, L9): an answer of the
+     * server asked for an older one is dropped, and so is what the player says of a stream since replaced.
+     */
+    private var generation = 0
+
+    /** The generation whose stream is being asked for: the player's events wait for it (L7); null when none. */
+    private var asking: Int? = null
+
+    /** What the stream asked for carries: a second change asked meanwhile keeps the first one's (L9). */
+    private data class Choice(
+        val audioIndex: Int?,
+        val subtitleIndex: Int?,
+        val maxBitrate: Int?,
+    )
+
+    /** The tracks and quality of the stream being asked for; null when none is. */
+    private var choice: Choice? = null
+
+    /** The tracks and quality wanted now: those being asked for, else those played. */
+    private fun wanted(): Choice =
+        choice ?: local.value.let { Choice(it.audioIndex, it.subtitleIndex, it.maxBitrate) }
+
+    /** What collects the events of [player], cancelled with it (L13). */
+    private var watching: Job? = null
 
     /** The number [LivePlayers] gave [player], for its line in the log. */
     private var playerNumber = 0
@@ -139,6 +175,9 @@ class PlayerViewModel(
     private var stillWatching = StillWatching()
     private var ticker: Job? = null
     private var fellBack = false
+
+    /** The streams the decoder failed on: the server encodes them again, from the fallback on (L5). */
+    private var encoded = emptySet<StreamType>()
     private var lastSkipped: Int? = null
     private var nextDismissed = false
     private var countdown = Duration.ZERO
@@ -160,24 +199,36 @@ class PlayerViewModel(
         viewModelScope.launch { start(request) }
     }
 
-    @Suppress("CyclomaticComplexMethod") // The steps of a start, the phone's quality among them.
+    @Suppress("CyclomaticComplexMethod", "LongMethod") // The steps of a start, the phone's quality among them.
     private suspend fun start(
         request: PlaybackRequest,
         at: Duration? = null,
     ) {
         val source = source ?: return
-        guarded {
+        val asked = ++generation
+        asking = asked
+        choice = null
+        guarded(asked) {
             val settings = settingsStore.current()
             val capabilities = readCapabilities()
-            val remote = active?.connection?.mode == ConnectionMode.Remote
+            val remote = remote
             networkKind = network?.state?.value?.kind
-            val profile = PlaybackProfiles.build(capabilities, settings.profileOptions(remote, networkKind))
+            val profile = profileFor(settings, capabilities)
             this.profile = profile
             stillWatching = StillWatching(settings.stillWatchingAfter).also { it.restoreFrom(stillWatching) }
             val item = if (request.trailer) request.item else source.item(request.item.id)
             val selection = selection(source, request, item)
+            // Another episode, a retry or « Retour » meanwhile: this start is no longer wanted (L1).
+            if (asked != generation) return@guarded
+            // The position of the device while its last report waits (L3): the server's is older. Not when
+            // the start of an item the server says begun was asked (« Lire depuis le début »).
+            val waiting =
+                profileKey()
+                    ?.let { pendingStops?.shown(it)?.get(item.id) }
+                    ?.takeIf { request.resume || request.item.progress == null }
             val start =
-                at ?: item.userData?.playbackPosition?.takeIf { request.resume && item.progress != null }
+                at ?: waiting?.position?.takeIf { it.isPositive() }
+                    ?: item.userData?.playbackPosition?.takeIf { request.resume && item.progress != null }
                     ?: Duration.ZERO
             local.update {
                 it.copy(
@@ -188,8 +239,15 @@ class PlayerViewModel(
                     audioIndex = selection?.audioIndex,
                     subtitleIndex = selection?.subtitleIndex,
                     duration = item.runtime ?: it.duration,
-                    // The default quality of the settings (`SPEC.md` § 4.17), unless one was chosen.
-                    maxBitrate = it.maxBitrate ?: settings.defaultQuality(remote, networkKind),
+                    // The default quality of the settings (`SPEC.md` § 4.17), unless one was chosen
+                    // (« Original » included: null, L12).
+                    maxBitrate =
+                        if (qualityChosen) {
+                            it.maxBitrate
+                        } else {
+                            it.maxBitrate
+                                ?: settings.defaultQuality(remote, networkKind)
+                        },
                 )
             }
             if (network != null && !qualityChosen && !request.trailer) {
@@ -205,11 +263,34 @@ class PlayerViewModel(
                 viewModelScope.launch { loadNeighbours(source, item) }
             }
             val stream = source.firstStream(item, settings, selection, start)
-            if (finished) return@guarded
-            val open = { open(source, request, item, stream, start, selection) }
+            if (finished || asked != generation) return@guarded
+            val open = { if (asked == generation) open(source, request, item, stream, start, selection) }
             // Not before the screen is there: a load that ends after « Accueil » plays nothing (Y).
             if (screenStarted) open() else pending = open
         }
+    }
+
+    /** Through the remote address now: the session follows the network of a phone (M1), not this screen. */
+    private val remote: Boolean get() =
+        sessions.active.value
+            ?.connection
+            ?.mode == ConnectionMode.Remote
+
+    /**
+     * The profile sent to the server, for the network and the address of now (L4): the most it may send
+     * is that of this network, and a phone on a mobile network takes two channels (improvement 4: no 5.1
+     * for headphones, and less to download).
+     */
+    private fun profileFor(
+        settings: PlayerSettings,
+        capabilities: DeviceCapabilities,
+    ): PlaybackProfile {
+        val kind = network?.state?.value?.kind
+        val options = settings.profileOptions(remote, kind)
+        return PlaybackProfiles.build(
+            capabilities,
+            if (kind == NetworkKind.Mobile) options.copy(stereo = true) else options,
+        )
     }
 
     /** Makes the player if there is none, and plays [stream]: only with the screen started (Y). */
@@ -225,13 +306,31 @@ class PlayerViewModel(
         val player = player ?: makePlayer(item, stream)
         surfacePlayer.value = player.player
         local.update { it.copy(stream = stream, loading = false, error = null) }
+        asking = null
+        choice = null
         watch.reset()
         logDecision(item, stream, fallback = false, state.settings.directPlay == DirectPlayMode.Forced)
         player.load(stream, start, selection?.audioIndex, selection?.subtitleIndex)
         if (!request.trailer) {
-            reporter = PlaybackReporter(source.playback, reportScope) { report() }.also { it.start() }
+            // One left behind (a stream not given, L2) goes before: its queue is closed (L13).
+            reporter?.stop()
+            reporter =
+                PlaybackReporter(source.playback, reportScope, delivered = { stopped -> delivered(source, stopped) }) {
+                    report()
+                }.also { it.start() }
         }
         startTicker()
+    }
+
+    /** A report reached the server: the one kept for the same item is no longer wanted, the others leave (L3). */
+    private suspend fun delivered(
+        source: LibrarySource,
+        stopped: PlaybackReport?,
+    ) {
+        val pending = pendingStops ?: return
+        val profile = profileKey() ?: return
+        stopped?.let { pending.forget(profile, it.item) }
+        pending.deliver(profile, source)
     }
 
     private fun makePlayer(
@@ -245,18 +344,33 @@ class PlayerViewModel(
         playerNumber =
             LivePlayers.created(created, "item ${item.id.value}, ${stream.method}") {
                 // Another player was made: this one goes, and starts again if its screen comes back.
-                evicted = true
-                ticker?.cancel()
-                reporter?.stop(report())
-                reporter = null
-                releasePlayer("another player was made")
+                releaseForLater("another player was made")
             }
         return created
+    }
+
+    /**
+     * Releases the player where it stands, the server told it stopped; it starts again there when its
+     * screen comes back (Y, improvement 1).
+     */
+    private fun releaseForLater(why: String) {
+        val position = player?.snapshot()?.position?.takeIf { it.isPositive() }
+        position?.let { at -> local.update { it.copy(position = at) } }
+        evicted = true
+        generation++
+        asking = null
+        choice = null
+        ticker?.cancel()
+        reporter?.stop(report())
+        reporter = null
+        releasePlayer(why)
     }
 
     private fun releasePlayer(why: String) {
         val player = player ?: return
         this.player = null
+        watching?.cancel()
+        watching = null
         surfacePlayer.value = null
         player.release()
         LivePlayers.released(playerNumber, why)
@@ -268,7 +382,10 @@ class PlayerViewModel(
      */
     fun onScreenStarted() {
         screenStarted = true
+        backgroundTimer?.cancel()
         if (finished) return
+        // The reports every 10 s again, held while the screen was stopped.
+        reporter?.progress()
         if (evicted) {
             evicted = false
             pending = null
@@ -281,11 +398,25 @@ class PlayerViewModel(
         }
     }
 
-    /** The screen of the player stopped (« Accueil », another app, gone): no more sound (Y). */
+    /**
+     * The screen of the player stopped (« Accueil », another app, gone): no more sound (Y), no report
+     * every 10 s, and on the TV the player released after [backgroundRelease] (improvement 1).
+     */
     fun onScreenStopped() {
         screenStarted = false
         if (player != null) pause()
+        reporter?.hold()
+        val after = backgroundRelease ?: return
+        backgroundTimer?.cancel()
+        backgroundTimer =
+            viewModelScope.launch {
+                delay(after)
+                if (!screenStarted && !finished && player != null) releaseForLater("in the background for $after")
+            }
     }
+
+    /** What releases the player left in the background (improvement 1). */
+    private var backgroundTimer: Job? = null
 
     /** The version and tracks chosen on the details screen, else those of the profile (`SPEC.md` § 4.10). */
     private suspend fun selection(
@@ -366,20 +497,39 @@ class PlayerViewModel(
     }
 
     private fun watch(player: VideoPlayer) {
-        viewModelScope.launch {
-            player.events.collect { event ->
-                when (event) {
-                    is PlayerEvent.Failed -> failed(event.failure, event.detail)
-                    PlayerEvent.Ended -> ended()
+        watching?.cancel()
+        watching =
+            viewModelScope.launch {
+                player.events.collect { event ->
+                    if (!current(player, event)) return@collect
+                    when (event) {
+                        is PlayerEvent.Failed -> failed(event.failure, event.detail, event.track)
+                        is PlayerEvent.Ended -> ended()
+                    }
                 }
             }
-        }
+    }
+
+    /**
+     * Whether [event] is about the stream played now (L1, L7, L9): not while another stream is asked for
+     * (a reload, the next episode), not once an error shows, not from a stream since replaced.
+     */
+    private fun current(
+        player: VideoPlayer,
+        event: PlayerEvent,
+    ): Boolean {
+        val stream = local.value.stream ?: return false
+        return player === this.player &&
+            asking == null &&
+            local.value.error == null &&
+            (event.stream == null || event.stream === stream)
     }
 
     /** The fallback (`SPEC.md` § 4.11): once, to transcoding, at the same position, without a screen. */
     private fun failed(
         failure: PlaybackFailure,
         detail: String,
+        track: StreamType? = null,
     ) {
         val stream = local.value.stream ?: return
         val action = PlaybackFallback.next(stream, failure, tsTried = tsSegments)
@@ -387,26 +537,38 @@ class PlayerViewModel(
             // fMP4 segments the player cannot read (G, M2): the same stream in MPEG-TS segments.
             tsSegments = true
             local.update { it.copy(fallback = detail) }
-            reload()
+            reload(keepOnFailure = false)
         } else if (!fellBack && action == FallbackAction.Transcode) {
             fellBack = true
+            // The decoder failed on this stream: copied into the segments, it would fail again (L5).
+            encoded = setOfNotNull(track?.takeIf { failure == PlaybackFailure.Decoder })
             local.update { it.copy(fallback = detail) }
-            reload(allowDirect = false)
+            reload(allowDirect = false, keepOnFailure = false)
         } else {
-            // No sound nor image behind the message: the player stops where it stands, which
-            // « Réessayer » starts from again.
-            val position = player?.snapshot()?.position?.takeIf { it.isPositive() }
-            reporter?.stop(report(failed = true))
-            reporter = null
-            ticker?.cancel()
-            player?.stop()
-            local.update {
-                it.copy(
-                    error = PlayerError.Playback(failure, detail),
-                    playing = false,
-                    position = position ?: it.position,
-                )
-            }
+            showError(PlayerError.Playback(failure, detail))
+        }
+    }
+
+    /**
+     * No sound nor image behind the message: the player stops where it stands, which « Réessayer »
+     * starts from again. What was asked before is no longer wanted: its answer plays nothing behind it (L7).
+     */
+    private fun showError(error: PlayerError) {
+        val position = player?.snapshot()?.position?.takeIf { it.isPositive() }
+        generation++
+        asking = null
+        choice = null
+        reporter?.stop(report(failed = true))
+        reporter = null
+        ticker?.cancel()
+        player?.stop()
+        local.update {
+            it.copy(
+                error = error,
+                loading = false,
+                playing = false,
+                position = position ?: it.position,
+            )
         }
     }
 
@@ -438,14 +600,29 @@ class PlayerViewModel(
     /** Leaves this episode where it stands (its position saved as on « Retour ») for [next]. */
     private fun startEpisode(next: MediaItem) {
         leave()
+        encoded = emptySet()
+        // This episode stops here: its picture, its sound, its ticks and its end no longer drive the
+        // state of the next one, even if the next one fails to load (L1).
+        ticker?.cancel()
+        player?.stop()
+        watch.reset()
         val settings = local.value.settings
         fellBack = false
         tsSegments = false
         lastSkipped = null
         nextDismissed = false
         countdown = Duration.ZERO
+        // A quality chosen by hand stays for the next episode (L12); else that of the network, again.
+        val chosen = local.value.maxBitrate.takeIf { qualityChosen }
         local.value =
-            PlayerState(item = next, settings = settings, capabilities = local.value.capabilities, profile = profile)
+            PlayerState(
+                item = next,
+                settings = settings,
+                capabilities = local.value.capabilities,
+                profile = profile,
+                maxBitrate = chosen,
+                qualityChosen = qualityChosen,
+            )
         request = PlaybackRequest(next, resume = next.progress != null)
         viewModelScope.launch { start(request) }
     }
@@ -459,6 +636,14 @@ class PlayerViewModel(
                     delay(TICK)
                 }
             }
+    }
+
+    /** How long the player has stood paused, for the screen that may sleep (improvement 3). */
+    private var pausedFor = Duration.ZERO
+
+    private fun notePause(snapshot: PlayerSnapshot) {
+        val moving = snapshot.playing || snapshot.buffering
+        pausedFor = if (moving) Duration.ZERO else pausedFor + TICK
     }
 
     /** What the [GestureLog] was told last: playing, paused or buffering. */
@@ -490,6 +675,8 @@ class PlayerViewModel(
 
     private fun tick() {
         val player = player ?: return
+        // No stream of the current item yet (the next episode loading): nothing of the player is its (L1).
+        if (local.value.stream == null) return
         val snapshot = player.snapshot()
         val state = local.value
         val duration = snapshot.duration.takeIf { it.isPositive() } ?: state.duration
@@ -500,6 +687,7 @@ class PlayerViewModel(
         val shows = showsNext(state, position, duration)
         if (shows && snapshot.playing) countdown += TICK
         if (!shows) countdown = Duration.ZERO
+        notePause(snapshot)
         val total = state.settings.nextCountdownSeconds.seconds
         val left = countdownLeft(state, shows, position, duration)
         local.update {
@@ -515,6 +703,7 @@ class PlayerViewModel(
                 qualityReduced = elapsed < noticeUntil,
                 skip = skip,
                 nextShown = shows && !it.stillWatching,
+                pausedLong = pausedFor >= LONG_PAUSE,
                 nextCountdown = left?.div(total)?.toFloat(),
                 nextSeconds = left?.wholeSecondsUp(),
                 info = if (infoVisible) snapshot else null,
@@ -587,12 +776,11 @@ class PlayerViewModel(
         elapsed += TICK
         val monitor = network ?: return
         val margin = snapshot.margin ?: return
-        if (qualityChosen || local.value.loading || elapsed - sampledAt < QUALITY_LOOK) return
+        if (!adapting || elapsed - sampledAt < QUALITY_LOOK) return
         sampledAt = elapsed
         val kind = monitor.state.value.kind
         if (kind != networkKind && monitor.state.value.online) {
             networkKind = kind
-            val remote = active?.connection?.mode == ConnectionMode.Remote
             val ceiling = local.value.settings.defaultQuality(remote, kind)
             val current = local.value.maxBitrate
             governor =
@@ -603,7 +791,7 @@ class PlayerViewModel(
                         ?.bitrate,
                     current,
                 )
-            if (ceiling != null && (current == null || current > ceiling)) changeQuality(ceiling)
+            if (ceiling != null && (current == null || current > ceiling)) afterAddressMoved { changeQuality(ceiling) }
             return
         }
         val change = governor?.sample(elapsed, margin, snapshot.playing, margin.bandwidth) ?: return
@@ -615,8 +803,24 @@ class PlayerViewModel(
         changeQuality(change.maxBitrate)
     }
 
+    /**
+     * Runs [then] once the session follows the network of now (L2): the address of the house left for
+     * the remote one, or back. Asked at once, the stream would go to the address of before.
+     */
+    private fun afterAddressMoved(then: () -> Unit) {
+        val asked = generation
+        viewModelScope.launch {
+            delay(NETWORK_SETTLE)
+            sessions.followNetwork()
+            if (asked == generation && !finished) then()
+        }
+    }
+
+    /** The quality may change by itself: not chosen by hand, nothing loading nor asked for. */
+    private val adapting: Boolean get() = !qualityChosen && !local.value.loading && asking == null
+
     private fun changeQuality(maxBitrate: Int?) {
-        if (maxBitrate == local.value.maxBitrate) return
+        if (maxBitrate == wanted().maxBitrate) return
         reload(maxBitrate = maxBitrate)
     }
 
@@ -696,54 +900,134 @@ class PlayerViewModel(
         )
     }
 
-    /** Asks the server again, at the same position: another track, another quality, the fallback. */
+    /**
+     * Asks the server again, at the same position: another track, another quality, the fallback.
+     *
+     * The stream of now plays on while the server answers. If it cannot answer (L2: the network of a
+     * phone changing, the address not moved yet), a change of track or quality keeps the stream of now,
+     * without an error over it and with its reports, and is asked again [RELOAD_RETRY] later, up to
+     * [RELOAD_ATTEMPTS] times. A fallback ([keepOnFailure] false) has no stream to keep: its failure shows.
+     */
+    @Suppress("LongParameterList") // What a new stream may change, and how hard to try.
     private fun reload(
-        audioIndex: Int? = local.value.audioIndex,
-        subtitleIndex: Int? = local.value.subtitleIndex,
-        maxBitrate: Int? = local.value.maxBitrate,
+        audioIndex: Int? = wanted().audioIndex,
+        subtitleIndex: Int? = wanted().subtitleIndex,
+        maxBitrate: Int? = wanted().maxBitrate,
         allowDirect: Boolean = !fellBack && local.value.settings.directPlay != DirectPlayMode.Never,
-    ) {
+        keepOnFailure: Boolean = true,
+        attempt: Int = 1,
+    ) = reload(Reload(Choice(audioIndex, subtitleIndex, maxBitrate), allowDirect, keepOnFailure, attempt))
+
+    /** A stream asked again: its tracks and quality, whether direct play is allowed, how hard to try (L2). */
+    private data class Reload(
+        val choice: Choice,
+        val allowDirect: Boolean,
+        val keepOnFailure: Boolean,
+        val attempt: Int,
+    )
+
+    private fun reload(asked: Reload) {
         val source = source ?: return
-        val profile = streamProfile ?: return
         val player = player ?: return
         val state = local.value
+        // The profile of now, not that of the start (L4): « Original » at home is no longer the 4 Mb/s of the road.
+        state.capabilities?.let { profile = profileFor(state.settings, it) }
+        val profile = streamProfile ?: return
         val at = player.snapshot().position.takeIf { it.isPositive() } ?: state.position
-        reporter?.restart()
+        val generation = ++generation
+        asking = generation
+        choice = asked.choice
+        val request =
+            PlaybackInfoRequest(
+                item = state.item.id,
+                profile = profile,
+                sourceId = state.stream?.source?.id,
+                audioIndex = asked.choice.audioIndex,
+                subtitleIndex = asked.choice.subtitleIndex,
+                start = at,
+                maxBitrate = asked.choice.maxBitrate,
+                allowDirect = asked.allowDirect,
+                forceDirect = asked.allowDirect && state.settings.directPlay == DirectPlayMode.Forced,
+                copyVideo = StreamType.Video !in encoded,
+                copyAudio = StreamType.Audio !in encoded,
+            )
         viewModelScope.launch {
-            guarded {
-                if (this@PlayerViewModel.player !== player) return@guarded
-                val stream =
-                    source.playback.playbackInfo(
-                        PlaybackInfoRequest(
-                            item = state.item.id,
-                            profile = profile,
-                            sourceId = state.stream?.source?.id,
-                            audioIndex = audioIndex,
-                            subtitleIndex = subtitleIndex,
-                            start = at,
-                            maxBitrate = maxBitrate,
-                            allowDirect = allowDirect,
-                            forceDirect = allowDirect && local.value.settings.directPlay == DirectPlayMode.Forced,
-                        ),
-                    )
-                // The player went while the server answered (closed, released for another): nothing to play.
-                if (this@PlayerViewModel.player !== player || finished) return@guarded
-                logDecision(state.item, stream, fallback = fellBack, forced = false)
-                local.update {
-                    it.copy(
-                        stream = stream,
-                        audioIndex = audioIndex,
-                        subtitleIndex = subtitleIndex,
-                        maxBitrate = maxBitrate,
-                    )
+            val stream =
+                try {
+                    source.playback.playbackInfo(request)
+                } catch (_: SourceException.Unauthorized) {
+                    sessions.sessionRejected()
+                    sessionEnded.send(Unit)
+                    return@launch
+                } catch (error: SourceException) {
+                    notGiven(asked, generation, player, error)
+                    return@launch
                 }
-                watch.reset()
-                player.load(stream, at, audioIndex, subtitleIndex)
-                // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
-                if (!screenStarted) player.pause()
-                reporter?.start()
-            }
+            given(asked.choice, generation, player, stream, at)
         }
+    }
+
+    /** Still wanted: nothing newer was asked, the player is the same, the screen is not closed. */
+    private fun stillWanted(
+        asked: Int,
+        player: VideoPlayer,
+    ): Boolean = asked == generation && this.player === player && !finished
+
+    /** The server did not give the stream asked (L2): the stream of now plays on, and it is asked again later. */
+    private suspend fun notGiven(
+        asked: Reload,
+        generation: Int,
+        player: VideoPlayer,
+        error: SourceException,
+    ) {
+        if (!stillWanted(generation, player)) return
+        asking = null
+        choice = null
+        if (!asked.keepOnFailure) {
+            showError(PlayerError.Source(error))
+            return
+        }
+        FailureLog.warn(
+            "Player: another stream not given (attempt ${asked.attempt}), the stream of now plays on",
+            error,
+        )
+        if (asked.attempt >= RELOAD_ATTEMPTS) return
+        delay(RELOAD_RETRY)
+        // Asked again unless something else was asked meanwhile, or the player went.
+        if (stillWanted(generation, player)) reload(asked.copy(attempt = asked.attempt + 1))
+    }
+
+    /** The stream asked, given: played from where the stream of before stands now. */
+    private fun given(
+        choice: Choice,
+        generation: Int,
+        player: VideoPlayer,
+        stream: PlaybackStream,
+        at: Duration,
+    ) {
+        // The player went while the server answered (closed, released for another), another stream
+        // was asked since, or an error shows: nothing to play (L7, L9).
+        if (!stillWanted(generation, player) || local.value.error != null) return
+        asking = null
+        this.choice = null
+        logDecision(local.value.item, stream, fallback = fellBack, forced = false)
+        // « Stopped » for the stream of before, where it stands now; « started » for the new one.
+        reporter?.restart()
+        val now = player.snapshot().position.takeIf { it.isPositive() } ?: at
+        local.update {
+            it.copy(
+                stream = stream,
+                audioIndex = choice.audioIndex,
+                subtitleIndex = choice.subtitleIndex,
+                maxBitrate = choice.maxBitrate,
+                profile = profile,
+            )
+        }
+        watch.reset()
+        player.load(stream, now, choice.audioIndex, choice.subtitleIndex)
+        // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
+        if (!screenStarted) player.pause()
+        reporter?.start()
     }
 
     /**
@@ -779,6 +1063,8 @@ class PlayerViewModel(
         maxBitrate = local.value.maxBitrate,
         allowDirect = !fellBack && settings.directPlay != DirectPlayMode.Never,
         forceDirect = !fellBack && settings.directPlay == DirectPlayMode.Forced,
+        copyVideo = StreamType.Video !in encoded,
+        copyAudio = StreamType.Audio !in encoded,
     )
 
     /** What was played and how, for the diagnostic report (`SPEC.md` § 4.19). */
@@ -909,7 +1195,7 @@ class PlayerViewModel(
     }
 
     override fun selectAudio(index: Int) {
-        if (index == local.value.audioIndex) return
+        if (index == wanted().audioIndex) return
         keepAudioForSeries(index)
         if (player?.selectAudio(index) == true && local.value.method == PlayMethod.DirectPlay) {
             local.update { it.copy(audioIndex = index) }
@@ -920,7 +1206,7 @@ class PlayerViewModel(
     }
 
     override fun selectSubtitles(index: Int?) {
-        if (index == local.value.subtitleIndex) return
+        if (index == wanted().subtitleIndex) return
         GestureLog.mark("subtitles ${index ?: "none"}")
         keepSubtitlesForSeries(index)
         if (player?.selectSubtitles(index) == true) {
@@ -935,7 +1221,7 @@ class PlayerViewModel(
         qualityChosen = true
         governor = null
         local.update { it.copy(qualityChosen = true) }
-        if (maxBitrate == local.value.maxBitrate) return
+        if (maxBitrate == wanted().maxBitrate) return
         reload(maxBitrate = maxBitrate)
     }
 
@@ -951,6 +1237,7 @@ class PlayerViewModel(
 
     override fun retry() {
         fellBack = false
+        encoded = emptySet()
         restart()
     }
 
@@ -959,12 +1246,24 @@ class PlayerViewModel(
         local.update { it.copy(error = null, loading = true) }
         viewModelScope.launch {
             // Where the player stopped: the server may not have learnt it (the stopped report fails
-            // with the network), and the item it gives may say an older position.
+            // with the network), and the item it gives may say an older position. With the tracks
+            // played, not those of the details screen (L6).
             start(
-                request.copy(resume = true, item = local.value.item.withPosition(local.value.position)),
+                request.copy(
+                    resume = true,
+                    item = local.value.item.withPosition(local.value.position),
+                    selection = playedTracks() ?: request.selection,
+                ),
                 at = local.value.position.takeIf { it.isPositive() },
             )
         }
+    }
+
+    /** The version and tracks played (or being asked for), once a stream played; null before. */
+    private fun playedTracks(): TrackSelection? {
+        val source = local.value.stream?.source ?: return null
+        val wanted = wanted()
+        return TrackSelection(source.id, wanted.audioIndex, wanted.subtitleIndex)
     }
 
     private fun MediaItem.withPosition(position: Duration): MediaItem =
@@ -986,6 +1285,7 @@ class PlayerViewModel(
     fun close() {
         leave()
         finished = true
+        generation++
         pending = null
         ticker?.cancel()
         // Released now, not when the screen goes: no sound after « Retour », whatever the screens do (Y).
@@ -1004,7 +1304,12 @@ class PlayerViewModel(
         val position = player?.snapshot()?.position ?: state.position
         val watched =
             PlaybackRules.isWatched(position, state.duration, state.segments, state.settings.watchedThreshold)
-        reporter.stop(report(position = if (watched) state.duration else position))
+        val final = report(position = if (watched) state.duration else position)
+        // Without a network, the device keeps it for later, and shows its own position meanwhile (L3).
+        val shown = PendingStops.Shown(played = watched, position = if (watched) Duration.ZERO else position)
+        val key = profileKey()
+        val keep = pendingStops?.takeIf { !state.trailer && key != null }
+        reporter.stop(final, lost = keep?.let { store -> { store.keep(checkNotNull(key), final, shown) } })
         if (state.trailer) return
         val before = state.item.userData ?: UserData(false, Duration.ZERO, 0, false)
         val data =
@@ -1015,25 +1320,33 @@ class PlayerViewModel(
                 lastPlayed = clock.instant(),
             )
         updates.publish(state.item.id, data)
-        val profile = active?.let { ProfileKey(it.profile.serverId, it.profile.user.id.value) } ?: return
+        val profile = key ?: return
         reportScope.launch { home.updateUserData(profile, state.item.id, data) }
     }
 
     override fun onCleared() {
         if (!finished) leave()
         finished = true
+        generation++
         pending = null
         ticker?.cancel()
         releasePlayer("screen gone")
     }
 
-    private suspend fun guarded(block: suspend () -> Unit) {
+    /** Runs a request of [asked]: a failure shows only if nothing newer was asked since (L1, L9). */
+    private suspend fun guarded(
+        asked: Int,
+        block: suspend () -> Unit,
+    ) {
         try {
             block()
         } catch (_: SourceException.Unauthorized) {
             sessions.sessionRejected()
             sessionEnded.send(Unit)
         } catch (error: SourceException) {
+            if (asked != generation) return
+            asking = null
+            choice = null
             local.update { it.copy(error = PlayerError.Source(error), loading = false) }
         }
     }
@@ -1052,6 +1365,16 @@ class PlayerViewModel(
         /** How long « Qualité réduite : réseau faible » stays. */
         val NOTICE = 5.seconds
         val CHAPTER_GRACE = 3.seconds
+
+        /** A pause longer than this lets the screen sleep (improvement 3). */
+        val LONG_PAUSE = 5.minutes
+
+        /** A stream not given by the server (L2) is asked again this much later, this many times at most. */
+        val RELOAD_RETRY = 5.seconds
+        const val RELOAD_ATTEMPTS = 4
+
+        /** How long a changed network may take to move the session to the address that answers (L2). */
+        val NETWORK_SETTLE = 2.seconds
 
         /** The steps of a search, each held for [SCRUB_SPEED_UP] repeats of the key. */
         val SCRUB_STEPS = listOf(10.seconds, 30.seconds, 1.minutes, 2.minutes, 5.minutes)

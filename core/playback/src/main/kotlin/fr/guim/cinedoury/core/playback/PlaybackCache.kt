@@ -8,7 +8,10 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import fr.guim.cinedoury.core.model.MarginBudget
+import fr.guim.cinedoury.core.source.FailureLog
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * The disk of the margin (M2, `SPEC.md` § 4.27): one Media3 [SimpleCache] in the cache folder of the
@@ -28,6 +31,20 @@ class PlaybackCache(
             cache.keys.toList().forEach(cache::removeResource)
         }
     }
+
+    /**
+     * Opens the cache away from the main thread (L14): its index read, and what a killed app left
+     * removed, up to a few gigabytes. Done before the first player needs it; that one waits for it only
+     * if it comes sooner.
+     */
+    fun prepare() {
+        if (prepared.getAndSet(true)) return
+        thread(name = "playback-cache", isDaemon = true) {
+            runCatching { cache }.onFailure { FailureLog.warn("Playback cache: not opened", it) }
+        }
+    }
+
+    private val prepared = AtomicBoolean()
 
     /** The bytes the margin may take on the disk now ([MarginBudget.diskBytes] of the free space). */
     fun budget(): Long = MarginBudget.diskBytes((folder.parentFile?.usableSpace ?: 0L) + cache.cacheSpace)

@@ -17,6 +17,7 @@ import fr.guim.cinedoury.core.data.library.LibraryIconRepository
 import fr.guim.cinedoury.core.data.library.LibraryStateRepository
 import fr.guim.cinedoury.core.data.manage.ManageRepository
 import fr.guim.cinedoury.core.data.manage.ManageUpdates
+import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
 import fr.guim.cinedoury.core.data.quick.QuickActions
 import fr.guim.cinedoury.core.data.search.RequestSettings
@@ -52,7 +53,12 @@ val dataModule =
         }
         single { LibraryIconRepository(get()) }
         single { IndexScheduler(get(), get(), get()) }
-        single { HomeRepository(get(), get()) }
+        single {
+            PendingStops(
+                PreferenceDataStoreFactory.create { androidContext().preferencesDataStoreFile(PendingStops.FILE) },
+            )
+        }
+        single { HomeRepository(get(), get(), pending = get()) }
         single {
             val preferences = get<AppPreferences>()
             LibraryStateRepository(get()) { profile -> preferences.browsing(profile).first().defaultView }

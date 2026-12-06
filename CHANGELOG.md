@@ -6,6 +6,26 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+Lecteur (les deux applis, sauf mention) :
+
+- **L'épisode suivant ne garde plus rien du précédent** : s'il ne se charge pas, « Réessayer » le
+  reprend à son propre début (plus à la position de l'épisode d'avant, qui le marquait vu), et une fin
+  tardive de l'épisode précédent ne fait plus sauter le suivant.
+- **Une piste ou une qualité que le serveur ne donne pas** (réseau qui change en voiture) laisse la
+  vidéo continuer, sans écran d'erreur par-dessus, et se redemande quelques secondes plus tard.
+- **« Retour » sans réseau** : la position est gardée sur l'appareil et envoyée au serveur dès qu'il
+  répond ; d'ici là, l'accueil la montre et le film en repart.
+- **De retour à la maison**, « Original » est vraiment l'original, plus le débit du réseau mobile du
+  départ. Sur réseau mobile, le téléphone demande le son en stéréo.
+- **Un film que l'appareil ne sait pas lire** est converti par le serveur (la piste en cause est
+  réencodée, plus recopiée telle quelle), et un second échec pendant la conversion ne l'interrompt plus.
+- **« Réessayer »** garde les pistes choisies pendant la lecture ; une qualité choisie reste pour
+  l'épisode suivant ; un sous-titre incrusté choisi au lancement s'affiche.
+- **TV** : un seul changement de mode d'écran entre deux épisodes ; un casque Bluetooth qui se coupe
+  met en pause ; laissé en arrière-plan plus de 3 minutes, le lecteur se libère et reprend où il était.
+- **L'écran peut se mettre en veille** sur « Vous êtes toujours là ? », sur une erreur ou après 5 minutes
+  de pause.
+
 ## 1.0.6 — 07/11/2026
 
 Notes de version : [`docs/releases/v1.0.6.md`](docs/releases/v1.0.6.md).

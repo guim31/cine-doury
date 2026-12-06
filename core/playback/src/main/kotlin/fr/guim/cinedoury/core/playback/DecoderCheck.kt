@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import fr.guim.cinedoury.core.model.StreamType
 
 /**
  * Whether the device has no decoder at all for the video, or for every audio track, of a stream: the
@@ -19,16 +20,35 @@ import androidx.media3.common.util.UnstableApi
  */
 @OptIn(UnstableApi::class)
 internal object DecoderCheck {
+    /** What has no decoder, and which stream it is. */
+    data class Missing(
+        val track: StreamType,
+        val what: String,
+    ) {
+        override fun toString() = what
+    }
+
     /** What has no decoder (« video avc1… », « audio audio/… »), or null when the stream can be played. */
-    fun missing(tracks: Tracks): String? {
+    fun missing(tracks: Tracks): Missing? {
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.isKnown() }
         val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isKnown() }
         return when {
-            video.isNotEmpty() && video.none { it.hasDecoder() } -> "video ${video.first().format.codecs}"
-            audio.isNotEmpty() && audio.none { it.hasDecoder() } -> "audio ${audio.first().format.sampleMimeType}"
-            else -> null
+            video.isNotEmpty() && video.none { it.hasDecoder() } -> {
+                Missing(StreamType.Video, "video ${video.first().format.codecs}")
+            }
+
+            audio.isNotEmpty() && audio.none { it.hasDecoder() } -> {
+                Missing(StreamType.Audio, "audio ${audio.first().format.sampleMimeType}")
+            }
+
+            else -> {
+                null
+            }
         }
     }
+
+    /** Whether the device plays [group]: it has a decoder for it, or the amplifier takes it (L11). */
+    fun plays(group: Tracks.Group): Boolean = group.hasDecoder()
 
     /** A track that merely exceeds what its decoder advertises still has one. */
     private const val ALLOW_EXCEEDS_CAPABILITIES = true
