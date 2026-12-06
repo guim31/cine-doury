@@ -22,20 +22,30 @@ enum class TonightKind {
 
     /** Never watched, or long ago: « JAMAIS VU », « PAS VU DEPUIS 2 ANS ». */
     Rediscover,
+
+    /** From the row of the season (F1), during its season: « NOËL ». */
+    Seasonal,
 }
 
-/** A tile of the mosaic. */
+/** A tile of the mosaic; [season] for a tile of the season. */
 data class TonightTile(
     val item: MediaItem,
     val kind: TonightKind,
+    val season: HomeSeason? = null,
 )
 
-/** What the mosaic is made of, as the server gave it (`HomeRows.fetchTonight`). */
+/**
+ * What the mosaic is made of, as the server gave it (`HomeRows.fetchTonight`).
+ *
+ * @param seasonal the row of the season, during its season (F1).
+ */
 data class TonightSources(
     val resume: List<MediaItem> = emptyList(),
     val nextUp: List<MediaItem> = emptyList(),
     val latest: List<MediaItem> = emptyList(),
     val rediscover: List<MediaItem> = emptyList(),
+    val seasonal: List<MediaItem> = emptyList(),
+    val season: HomeSeason? = null,
 )
 
 /**
@@ -55,21 +65,27 @@ object Tonight {
     /**
      * The tiles, the large one first: the latest playback in progress, else the latest episode to
      * watch next, else the latest addition. Then, in this order: the other playbacks in progress,
-     * the episodes to watch next, the new episodes of series followed, the latest additions, a title
-     * to rediscover.
+     * the episodes to watch next, the new episodes of series followed, one unwatched title of the
+     * season (F1), the latest additions, a title to rediscover.
      */
     fun pick(
         sources: TonightSources,
         now: Instant,
     ): List<TonightTile> {
-        val (fresh, next) = sources.nextUp.partition { it.isNew(now) }
+        val nextUps = sources.nextUp
+        val (fresh, next) = nextUps.partition { it.isNew(now) }
         val resume = sources.resume.map { TonightTile(it, TonightKind.Resume) }
         val nextUp = next.map { TonightTile(it, TonightKind.NextUp) }
         val new = fresh.map { TonightTile(it, TonightKind.NewEpisode) }
+        val seasonal =
+            sources.seasonal
+                .filter { it.userData?.played != true }
+                .take(1)
+                .map { TonightTile(it, TonightKind.Seasonal, sources.season) }
         val added = sources.latest.map { TonightTile(it, TonightKind.Added) }
         val rediscover = rediscover(sources.rediscover, now).map { TonightTile(it, TonightKind.Rediscover) }
         // The server lists the next episodes the series watched last first.
-        val latestNext = sources.nextUp.firstOrNull()?.let { first -> (nextUp + new).first { it.item == first } }
+        val latestNext = nextUps.firstOrNull()?.let { first -> (nextUp + new).first { it.item == first } }
         val large = resume.firstOrNull() ?: latestNext ?: added.firstOrNull() ?: rediscover.firstOrNull()
         val tiles = mutableListOf<TonightTile>()
         val seen = mutableSetOf<ItemId>()
@@ -80,7 +96,7 @@ object Tonight {
             if (seen.add(key)) tiles += tile
         }
         large?.let(::add)
-        (resume + nextUp + new + added + rediscover).forEach(::add)
+        (resume + nextUp + new + seasonal + added + rediscover).forEach(::add)
         return tiles
     }
 

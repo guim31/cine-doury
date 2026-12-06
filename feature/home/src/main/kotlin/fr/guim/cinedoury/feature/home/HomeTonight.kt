@@ -209,6 +209,10 @@ internal fun TonightTile.eyebrow(): String {
                 }
             }
 
+            TonightKind.Seasonal -> {
+                season?.let { stringResource(it.name) } ?: stringResource(R.string.row_seasonal)
+            }
+
             TonightKind.Rediscover -> {
                 val last = item.userData?.lastPlayed?.takeIf { item.userData?.played == true }
                 if (last == null) {

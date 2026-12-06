@@ -35,11 +35,15 @@ data class HomeSettingsState(
     val stored: List<HomeRowConfig> = layout,
     val mosaic: Boolean = false,
 ) {
-    /** The rows that can be added: « Continuer » under the mosaic, its two rows without it. */
+    /**
+     * The rows that can be added: « Continuer » under the mosaic, its two rows without it; the row of
+     * the season once (F1).
+     */
     val addable: List<HomeRowType>
         get() =
             HomeRowType.entries.filter {
-                if (mosaic) !it.continues else it != HomeRowType.Continue
+                (if (mosaic) !it.continues else it != HomeRowType.Continue) &&
+                    (it != HomeRowType.Seasonal || layout.none { row -> row.type == HomeRowType.Seasonal })
             }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +30,7 @@ import fr.guim.cinedoury.core.data.home.CardStyle
 import fr.guim.cinedoury.core.data.home.HomeRowConfig
 import fr.guim.cinedoury.core.data.home.HomeRowType
 import fr.guim.cinedoury.core.data.home.HomeRows
+import fr.guim.cinedoury.core.data.home.HomeSeasons
 import fr.guim.cinedoury.core.data.home.hasWindow
 import fr.guim.cinedoury.core.designsystem.component.CineIcons
 import fr.guim.cinedoury.core.designsystem.component.InitialFocus
@@ -43,6 +45,7 @@ import fr.guim.cinedoury.core.designsystem.theme.CineTheme
 import fr.guim.cinedoury.core.model.LibraryKind
 import fr.guim.cinedoury.core.ui.SEPARATOR
 import org.koin.androidx.compose.koinViewModel
+import java.time.format.DateTimeFormatter
 import fr.guim.cinedoury.core.ui.R as UiR
 
 @Composable
@@ -179,6 +182,16 @@ private fun RowOptions(
         item {
             Text(text = row.type.label(), style = CineTheme.typography.body, color = CineTheme.colors.text2)
         }
+        if (row.type == HomeRowType.Seasonal) {
+            item {
+                Text(
+                    text = stringResource(R.string.customize_seasonal_note, seasonDays(), HomeRows.SEASONAL_MIN),
+                    style = CineTheme.typography.caption,
+                    color = CineTheme.colors.text2,
+                    modifier = Modifier.testTag("customize-seasonal-note"),
+                )
+            }
+        }
         item {
             ListRow(
                 title = stringResource(R.string.customize_up),
@@ -255,6 +268,7 @@ internal fun HomeRowType.label(): String =
             HomeRowType.Latest -> R.string.row_latest
             HomeRowType.RecentlyReleased -> R.string.row_released
             HomeRowType.Continue -> R.string.row_continue
+            HomeRowType.Seasonal -> R.string.row_seasonal
         },
     )
 
@@ -281,5 +295,29 @@ private fun HomeRowConfig.summary(state: HomeSettingsState): String {
                 .filter { it.id in libraries }
                 .joinToString(", ") { it.name }
         }
-    return names + SEPARATOR + style.label()
+    val seasons = if (type == HomeRowType.Seasonal) seasonNames() + SEPARATOR else ""
+    return seasons + names + SEPARATOR + style.label()
 }
+
+/** « Noël, Halloween »: the seasons of the row of the season (F1). */
+@Composable
+private fun seasonNames(): String = HomeSeasons.ALL.map { stringResource(it.name) }.joinToString(", ")
+
+/** « Noël, du 1 décembre au 6 janvier ; Halloween, … »: when the row of the season shows (F1). */
+@Composable
+private fun seasonDays(): String {
+    val locale = LocalConfiguration.current.locales[0]
+    val days = DateTimeFormatter.ofPattern("d MMMM", locale)
+    return HomeSeasons.ALL
+        .map { season ->
+            stringResource(
+                R.string.customize_season_days,
+                stringResource(season.name),
+                days.format(season.start.atYear(LEAP_YEAR)),
+                days.format(season.end.atYear(LEAP_YEAR)),
+            )
+        }.joinToString(stringResource(R.string.customize_season_separator))
+}
+
+/** Any year with a 29 February, for days only. */
+private const val LEAP_YEAR = 2024

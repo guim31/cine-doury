@@ -8,8 +8,10 @@ import fr.guim.cinedoury.core.data.db.RailHiddenEntity
 import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.playback.withShown
 import fr.guim.cinedoury.core.model.ItemId
+import fr.guim.cinedoury.core.model.ItemKind
 import fr.guim.cinedoury.core.model.LibraryId
 import fr.guim.cinedoury.core.model.MediaItem
+import fr.guim.cinedoury.core.model.QuickOptions
 import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.source.FailureLog
 import fr.guim.cinedoury.core.source.LibrarySource
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * The home of a profile, cache first (`UI.md` principle 2, `SPEC.md` § 4.9): the screens show what
@@ -38,22 +41,40 @@ class HomeRepository(
     private val clock: Clock = Clock.systemDefaultZone(),
     private val pending: PendingStops? = null,
 ) {
-    /** The rows as the user arranged them; the default home until the first change. */
+    /**
+     * The rows as the user arranged them; the default home until the first change. A home arranged
+     * before the row of the season gets it, unless the user removed it (F1).
+     */
     fun layout(profile: ProfileKey): Flow<List<HomeRowConfig>> =
         preferences
             .observeLayout(profile.serverId, profile.userId)
-            .map { rows -> rows.mapNotNull { it.toModel() }.ifEmpty { HomeLayouts.DEFAULT } }
-            .distinctUntilChanged()
+            .map { rows ->
+                val removed = rows.any { it.type == SEASONAL_REMOVED }
+                HomeLayouts.withSeasonal(rows.mapNotNull { it.toModel() }, removed).ifEmpty { HomeLayouts.DEFAULT }
+            }.distinctUntilChanged()
 
+    /**
+     * Keeps [rows]. Without the row of the season, a line says it was removed (F1): the home does not
+     * add it back the next season. Older versions skip that line (an unknown type).
+     */
     suspend fun saveLayout(
         profile: ProfileKey,
         rows: List<HomeRowConfig>,
     ) {
-        preferences.replaceLayout(
-            profile.serverId,
-            profile.userId,
-            rows.mapIndexed { position, row -> row.toEntity(profile, position) },
-        )
+        val entities = rows.mapIndexed { position, row -> row.toEntity(profile, position) }
+        val removed =
+            HomeRowConfigEntity(
+                serverId = profile.serverId,
+                userId = profile.userId,
+                rowId = SEASONAL_REMOVED,
+                position = rows.size,
+                type = SEASONAL_REMOVED,
+                libraries = "",
+                style = CardStyle.Poster.name,
+                windowDays = null,
+            )
+        val seasonal = rows.any { it.type == HomeRowType.Seasonal }
+        preferences.replaceLayout(profile.serverId, profile.userId, if (seasonal) entities else entities + removed)
     }
 
     /** Back to the default home. */
@@ -117,7 +138,8 @@ class HomeRepository(
                 val exclusions = async { source.homeExclusions() }
                 UserLibraries(list.await(), exclusions.await())
             }
-        val specs = HomeRows.plan(layout(profile).first(), libraries.libraries, libraries.exclusions)
+        val specs =
+            HomeRows.plan(layout(profile).first(), libraries.libraries, libraries.exclusions, LocalDate.now(clock))
         // « Reprendre », « À suivre » and the latest additions once each, for the rows and the mosaic (U2).
         val shared = SharedReads(source)
         val failures = mutableListOf<SourceException>()
@@ -266,6 +288,9 @@ data class HomeRefresh(
     val failed: Set<String> = emptySet(),
     val requests: Map<String, Int> = emptyMap(),
 )
+
+/** The line of a stored layout that says the row of the season was removed (F1): not a type of row. */
+private const val SEASONAL_REMOVED = "SeasonalRemoved"
 
 /** How long what the user did stays over the server's answer (U4): the last report has long arrived. */
 private val RECENT: java.time.Duration = java.time.Duration.ofMinutes(10)

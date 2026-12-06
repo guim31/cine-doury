@@ -212,7 +212,7 @@ class HomeRepositoryTest {
             repository.saveLayout(profile, HomeLayouts.remove(HomeLayouts.DEFAULT, "resume"))
             repository.clear("home", "id-admin")
             assertEquals(emptyMap(), repository.rows(profile).first())
-            assertEquals(3, repository.layout(profile).first().size)
+            assertEquals(4, repository.layout(profile).first().size)
             repository.clear("home", null)
             assertEquals(HomeLayouts.DEFAULT, repository.layout(profile).first())
         }

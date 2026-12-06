@@ -214,10 +214,10 @@ class R5TonightFlowTest {
         waitFor("posters for both rows") {
             stored().filter { it.type.continues }.map { it.style } == listOf(CardStyle.Poster, CardStyle.Poster)
         }
-        assertEquals(listOf("resume", "next-up", "latest", "released"), stored().map { it.id }, "in place")
+        assertEquals(listOf("resume", "next-up", "seasonal", "latest", "released"), stored().map { it.id }, "in place")
         click("customize-remove")
         waitFor("both rows removed") { stored().none { it.type.continues } }
-        assertEquals(listOf("latest", "released"), stored().map { it.id })
+        assertEquals(listOf("seasonal", "latest", "released"), stored().map { it.id })
     }
 
     private fun click(tag: String) =
