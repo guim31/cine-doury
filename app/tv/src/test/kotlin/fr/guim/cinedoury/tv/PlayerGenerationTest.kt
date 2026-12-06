@@ -15,6 +15,7 @@ import fr.guim.cinedoury.core.model.PlaybackFailure
 import fr.guim.cinedoury.core.model.PlaybackRequest
 import fr.guim.cinedoury.core.model.ServerInfo
 import fr.guim.cinedoury.core.model.StreamType
+import fr.guim.cinedoury.core.model.TrackSelection
 import fr.guim.cinedoury.core.playback.DeviceCapabilitiesReader
 import fr.guim.cinedoury.core.playback.PlaybackScope
 import fr.guim.cinedoury.core.playback.PlayerEvent
@@ -321,6 +322,54 @@ class PlayerGenerationTest {
             listOf("src-${episodes[1].id.value}", "src-${episodes[2].id.value}"),
             fake.loads.map { it.stream.source.id },
         )
+    }
+
+    // L6. « Réessayer » with the tracks played.
+
+    @Test
+    fun retryKeepsTheTracksChosenDuringPlayback() {
+        val version = episodes[1].mediaSources.single()
+        // The details asked French audio, no subtitles.
+        val koin = getKoin()
+        model =
+            PlayerViewModel(
+                request = PlaybackRequest(episodes[1], TrackSelection(version.id, 1, null)),
+                sessions = koin.get(),
+                settingsStore = koin.get(),
+                readCapabilities = koin.get<DeviceCapabilitiesReader>()::read,
+                players = players,
+                home = koin.get(),
+                updates = koin.get(),
+                reportScope = koin.get<PlaybackScope>().scope,
+            ).also { it.onScreenStarted() }
+        loaded(episodes[1])
+        // English and English subtitles during playback, then the network goes.
+        model.selectAudio(2)
+        model.selectSubtitles(4)
+        settle()
+        fake.events.tryEmit(PlayerEvent.Failed(PlaybackFailure.Network, "connection lost"))
+        waitUntil("the error") { model.state.value.error != null }
+        model.retry()
+        waitUntil("playing again") { fake.loads.size >= 2 && model.state.value.error == null && fake.playing }
+        val again = source.playback.requests.last()
+        assertEquals(2, again.audioIndex, "the audio of the details again")
+        assertEquals(4, again.subtitleIndex, "the subtitles of the details again")
+        assertEquals(2, model.state.value.audioIndex)
+        assertEquals(4, model.state.value.subtitleIndex)
+    }
+
+    // L12. A quality chosen by hand, from an episode to the next.
+
+    @Test
+    fun aQualityChosenStaysForTheNextEpisode() {
+        play(episodes[1])
+        model.selectQuality(null)
+        model.selectQuality(4_000_000)
+        waitUntil("the quality") { model.state.value.maxBitrate == 4_000_000 }
+        model.playNext()
+        loaded(episodes[2])
+        assertEquals(4_000_000, source.playback.requests.last().maxBitrate)
+        assertTrue(model.state.value.qualityChosen)
     }
 
     // L3. « Retour » without a network.

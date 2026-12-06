@@ -235,8 +235,10 @@ class PlayerViewModel(
                     audioIndex = selection?.audioIndex,
                     subtitleIndex = selection?.subtitleIndex,
                     duration = item.runtime ?: it.duration,
-                    // The default quality of the settings (`SPEC.md` § 4.17), unless one was chosen.
-                    maxBitrate = it.maxBitrate ?: settings.defaultQuality(remote, networkKind),
+                    // The default quality of the settings (`SPEC.md` § 4.17), unless one was chosen
+                    // (« Original » included: null, L12).
+                    maxBitrate =
+                        if (qualityChosen) it.maxBitrate else it.maxBitrate ?: settings.defaultQuality(remote, networkKind),
                 )
             }
             if (network != null && !qualityChosen && !request.trailer) {
@@ -571,8 +573,17 @@ class PlayerViewModel(
         lastSkipped = null
         nextDismissed = false
         countdown = Duration.ZERO
+        // A quality chosen by hand stays for the next episode (L12); else that of the network, again.
+        val chosen = local.value.maxBitrate.takeIf { qualityChosen }
         local.value =
-            PlayerState(item = next, settings = settings, capabilities = local.value.capabilities, profile = profile)
+            PlayerState(
+                item = next,
+                settings = settings,
+                capabilities = local.value.capabilities,
+                profile = profile,
+                maxBitrate = chosen,
+                qualityChosen = qualityChosen,
+            )
         request = PlaybackRequest(next, resume = next.progress != null)
         viewModelScope.launch { start(request) }
     }
@@ -1146,12 +1157,24 @@ class PlayerViewModel(
         local.update { it.copy(error = null, loading = true) }
         viewModelScope.launch {
             // Where the player stopped: the server may not have learnt it (the stopped report fails
-            // with the network), and the item it gives may say an older position.
+            // with the network), and the item it gives may say an older position. With the tracks
+            // played, not those of the details screen (L6).
             start(
-                request.copy(resume = true, item = local.value.item.withPosition(local.value.position)),
+                request.copy(
+                    resume = true,
+                    item = local.value.item.withPosition(local.value.position),
+                    selection = playedTracks() ?: request.selection,
+                ),
                 at = local.value.position.takeIf { it.isPositive() },
             )
         }
+    }
+
+    /** The version and tracks played (or being asked for), once a stream played; null before. */
+    private fun playedTracks(): TrackSelection? {
+        val source = local.value.stream?.source ?: return null
+        val wanted = wanted()
+        return TrackSelection(source.id, wanted.audioIndex, wanted.subtitleIndex)
     }
 
     private fun MediaItem.withPosition(position: Duration): MediaItem =
