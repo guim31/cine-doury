@@ -242,7 +242,12 @@ class PlayerViewModel(
                     // The default quality of the settings (`SPEC.md` § 4.17), unless one was chosen
                     // (« Original » included: null, L12).
                     maxBitrate =
-                        if (qualityChosen) it.maxBitrate else it.maxBitrate ?: settings.defaultQuality(remote, networkKind),
+                        if (qualityChosen) {
+                            it.maxBitrate
+                        } else {
+                            it.maxBitrate
+                                ?: settings.defaultQuality(remote, networkKind)
+                        },
                 )
             }
             if (network != null && !qualityChosen && !request.trailer) {
@@ -266,7 +271,10 @@ class PlayerViewModel(
     }
 
     /** Through the remote address now: the session follows the network of a phone (M1), not this screen. */
-    private val remote: Boolean get() = sessions.active.value?.connection?.mode == ConnectionMode.Remote
+    private val remote: Boolean get() =
+        sessions.active.value
+            ?.connection
+            ?.mode == ConnectionMode.Remote
 
     /**
      * The profile sent to the server, for the network and the address of now (L4): the most it may send
@@ -941,7 +949,10 @@ class PlayerViewModel(
                         showError(PlayerError.Source(error))
                         return@launch
                     }
-                    FailureLog.warn("Player: another stream not given (attempt $attempt), the stream of now plays on", error)
+                    FailureLog.warn(
+                        "Player: another stream not given (attempt $attempt), the stream of now plays on",
+                        error,
+                    )
                     if (attempt >= RELOAD_ATTEMPTS) return@launch
                     delay(RELOAD_RETRY)
                     // Asked again unless something else was asked meanwhile, or the player went.

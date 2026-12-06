@@ -6,8 +6,8 @@ import fr.guim.cinedoury.core.data.di.dataModule
 import fr.guim.cinedoury.core.data.security.TokenCipher
 import fr.guim.cinedoury.core.model.MarginStatus
 import fr.guim.cinedoury.core.model.NetworkKind
-import fr.guim.cinedoury.core.model.PlayerSettings
 import fr.guim.cinedoury.core.model.PlaybackRequest
+import fr.guim.cinedoury.core.model.PlayerSettings
 import fr.guim.cinedoury.core.model.ServerInfo
 import fr.guim.cinedoury.core.playback.DeviceCapabilitiesReader
 import fr.guim.cinedoury.core.playback.NetworkMonitor

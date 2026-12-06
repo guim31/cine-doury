@@ -1,9 +1,9 @@
 package fr.guim.cinedoury.core.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlaybackException
 import fr.guim.cinedoury.core.model.PlaybackFailure

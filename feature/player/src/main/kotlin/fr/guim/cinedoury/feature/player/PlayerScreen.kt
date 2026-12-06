@@ -137,7 +137,11 @@ fun PlayerRoute(
     // Between two episodes there is no stream for a moment: the mode of the last one stays until the next
     // one is known, rather than two changes of mode of the TV and the amplifier (L10).
     val last = remember { LastVideo() }
-    val video = state.stream?.source?.video?.also { last.stream = it } ?: last.stream
+    val video =
+        state.stream
+            ?.source
+            ?.video
+            ?.also { last.stream = it } ?: last.stream
     MatchFrameRate(
         LocalActivity.current,
         video?.frameRate,

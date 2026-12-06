@@ -34,8 +34,26 @@ class SubtitlesCarriedTest {
         subtitles =
             listOf(
                 SubtitleDelivery(2, SubtitleMethod.External, url = "/Videos/1/Subtitles/2/Stream.srt"),
-                SubtitleDelivery(3, if (method == PlayMethod.DirectPlay) SubtitleMethod.Embed else SubtitleMethod.Encode),
-                SubtitleDelivery(4, if (method == PlayMethod.DirectPlay) SubtitleMethod.Embed else SubtitleMethod.Encode),
+                SubtitleDelivery(
+                    3,
+                    if (method ==
+                        PlayMethod.DirectPlay
+                    ) {
+                        SubtitleMethod.Embed
+                    } else {
+                        SubtitleMethod.Encode
+                    },
+                ),
+                SubtitleDelivery(
+                    4,
+                    if (method ==
+                        PlayMethod.DirectPlay
+                    ) {
+                        SubtitleMethod.Embed
+                    } else {
+                        SubtitleMethod.Encode
+                    },
+                ),
             ),
         audioIndex = 1,
         subtitleIndex = subtitleIndex,

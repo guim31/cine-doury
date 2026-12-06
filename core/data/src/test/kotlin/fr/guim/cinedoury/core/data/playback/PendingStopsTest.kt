@@ -68,7 +68,10 @@ class PendingStopsTest {
             // The network is back: it leaves, once.
             server.playback.failure = null
             stops.deliver(profile, library())
-            assertEquals(listOf("stopped" to 25.minutes), server.playback.reports.map { it.first to it.second.position })
+            assertEquals(
+                listOf("stopped" to 25.minutes),
+                server.playback.reports.map { it.first to it.second.position },
+            )
             assertTrue(stops.shown(profile).isEmpty())
             stops.deliver(profile, library())
             assertEquals(1, server.playback.reports.size)
@@ -77,7 +80,11 @@ class PendingStopsTest {
     @Test
     fun aStopOlderThanWhatTheServerLearntSinceIsDropped() =
         scope.runTest {
-            stops.keep(profile, report(elsewhere, 10.minutes), PendingStops.Shown(played = false, position = 10.minutes))
+            stops.keep(
+                profile,
+                report(elsewhere, 10.minutes),
+                PendingStops.Shown(played = false, position = 10.minutes),
+            )
             stops.deliver(profile, library())
             assertTrue(server.playback.reports.isEmpty(), "the position of another device overwritten")
             assertTrue(stops.shown(profile).isEmpty())

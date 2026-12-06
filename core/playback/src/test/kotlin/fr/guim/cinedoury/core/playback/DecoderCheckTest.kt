@@ -83,7 +83,10 @@ class DecoderCheckTest {
     @Test
     fun `audio without any decoder for every track asks for the transcode`() {
         val tracks = tracks(group(h264, C.FORMAT_HANDLED), group(dts, C.FORMAT_UNSUPPORTED_SUBTYPE))
-        assertEquals(DecoderCheck.Missing(StreamType.Audio, "audio ${MimeTypes.AUDIO_DTS}"), DecoderCheck.missing(tracks))
+        assertEquals(
+            DecoderCheck.Missing(StreamType.Audio, "audio ${MimeTypes.AUDIO_DTS}"),
+            DecoderCheck.missing(tracks),
+        )
     }
 
     @Test

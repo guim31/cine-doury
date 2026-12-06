@@ -95,7 +95,13 @@ class PendingStops(
             val seen = kept.get()
             val waiting = entries(profile)
             if (waiting.isEmpty()) {
-                if (store.data.first().asMap().isEmpty() && kept.get() == seen) maybe = false
+                if (store.data
+                        .first()
+                        .asMap()
+                        .isEmpty() && kept.get() == seen
+                ) {
+                    maybe = false
+                }
                 return
             }
             for ((item, entry) in waiting) {

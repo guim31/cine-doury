@@ -177,7 +177,12 @@ class PlayerAuditTest {
         model.retry()
         loaded(episodes[2])
         assertEquals(Duration.ZERO, fake.loads.last().start)
-        assertEquals(episodes[2].id, source.playback.requests.last().item)
+        assertEquals(
+            episodes[2].id,
+            source.playback.requests
+                .last()
+                .item,
+        )
     }
 
     @Test
@@ -193,7 +198,10 @@ class PlayerAuditTest {
         source.playback.gate?.complete(Unit)
         source.playback.gate = null
         loaded(episodes[2])
-        waitUntil("its neighbours") { model.state.value.next?.id == episodes[3].id }
+        waitUntil("its neighbours") {
+            model.state.value.next
+                ?.id == episodes[3].id
+        }
         fake.events.tryEmit(PlayerEvent.Ended(previous))
         settle()
         assertEquals(episodes[2].id, model.state.value.item.id, "the next episode skipped")
@@ -301,7 +309,13 @@ class PlayerAuditTest {
         model.selectAudio(2)
         model.selectQuality(4_000_000)
         waitUntil("both asked") { source.playback.requests.size == 3 }
-        assertEquals(2, source.playback.requests.last().audioIndex, "the second change forgot the first")
+        assertEquals(
+            2,
+            source.playback.requests
+                .last()
+                .audioIndex,
+            "the second change forgot the first",
+        )
         source.playback.gate?.complete(Unit)
         waitUntil("the stream") { fake.loads.size == 2 }
         settle()
@@ -374,7 +388,12 @@ class PlayerAuditTest {
         waitUntil("the quality") { model.state.value.maxBitrate == 4_000_000 }
         model.playNext()
         loaded(episodes[2])
-        assertEquals(4_000_000, source.playback.requests.last().maxBitrate)
+        assertEquals(
+            4_000_000,
+            source.playback.requests
+                .last()
+                .maxBitrate,
+        )
         assertTrue(model.state.value.qualityChosen)
     }
 
@@ -417,7 +436,12 @@ class PlayerAuditTest {
         advance(20.seconds)
         assertTrue(fake.released)
         assertEquals("stopped", reports.last())
-        assertEquals(12.minutes, source.playback.reports.last().second.position)
+        assertEquals(
+            12.minutes,
+            source.playback.reports
+                .last()
+                .second.position,
+        )
         // Back to the app: the film again, where it stood.
         model.onScreenStarted()
         waitUntil("playing again") { fake.loads.size == 2 }
