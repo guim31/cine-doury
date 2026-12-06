@@ -137,6 +137,37 @@ class SeerrClientTest {
         }
 
     @Test
+    fun `a redirection is never followed with the key`() =
+        runTest {
+            // S5: OkHttp would follow it with X-Api-Key (it drops only Authorization).
+            val elsewhere = MockWebServer()
+            val reached = CopyOnWriteArrayList<RecordedRequest>()
+            elsewhere.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        reached += request
+                        return ok(SEARCH)
+                    }
+                }
+            elsewhere.start()
+            try {
+                server.dispatcher =
+                    object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest) =
+                            MockResponse
+                                .Builder()
+                                .code(302)
+                                .addHeader("Location", elsewhere.url(request.url.encodedPath).toString())
+                                .build()
+                    }
+                assertFailsWith<SourceException> { client().search("le phare", "fr") }
+                assertTrue(reached.isEmpty())
+            } finally {
+                elsewhere.close()
+            }
+        }
+
+    @Test
     fun `an unreachable server`() =
         runTest {
             val closed = address

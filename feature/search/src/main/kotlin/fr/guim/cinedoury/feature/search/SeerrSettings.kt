@@ -52,6 +52,9 @@ enum class SeerrProblem {
     Key,
     NotSeerr,
     Other,
+
+    /** The profile is not an administrator of the server (S5): it sees nothing of the key. */
+    NotAllowed,
 }
 
 /**
@@ -69,29 +72,48 @@ data class SeerrSettingsState(
     val problem: SeerrProblem? = null,
 )
 
-/** Checks the address and the key before saving them; the key is kept encrypted (`RequestSettings`). */
+/**
+ * Checks the address and the key before saving them; the key is kept encrypted (`RequestSettings`).
+ * For an administrator of the server only (S5); the key saved never goes to another address than its
+ * own: changing the address empties it, until the saved address is typed again.
+ */
 class SeerrSettingsViewModel(
     sessions: SessionManager,
     private val settings: RequestSettings,
     private val connector: RequestConnector,
 ) : ViewModel() {
-    private val serverId =
-        sessions.active.value
-            ?.profile
-            ?.serverId
-    private val local = MutableStateFlow(SeerrSettingsState())
+    private val profile = sessions.active.value?.profile
+    private val allowed = profile?.user?.isAdministrator == true
+    private val serverId = profile?.serverId?.takeIf { allowed }
+    private val local =
+        MutableStateFlow(SeerrSettingsState(problem = if (allowed) null else SeerrProblem.NotAllowed))
     val state: StateFlow<SeerrSettingsState> = local.asStateFlow()
+    private var saved: RequestServer? = null
 
     init {
         viewModelScope.launch {
             val saved = serverId?.let { settings.server(it).first() } ?: return@launch
+            this@SeerrSettingsViewModel.saved = saved
             local.update { it.copy(address = saved.address, apiKey = saved.apiKey, configured = true) }
         }
     }
 
-    fun setAddress(address: String) = local.update { it.copy(address = address, problem = null, version = null) }
+    fun setAddress(address: String) =
+        local.update {
+            val key =
+                when (val saved = saved) {
+                    null -> it.apiKey
 
-    fun setKey(key: String) = local.update { it.copy(apiKey = key.trim(), problem = null, version = null) }
+                    // The saved key belongs to the saved address: another one gets an empty key.
+                    else -> if (address.trim() == saved.address) saved.apiKey else ""
+                }
+            it.copy(address = address, apiKey = key, problem = null, version = null)
+        }
+
+    fun setKey(key: String) {
+        if (!allowed) return
+        local.update { it.copy(apiKey = key.trim(), problem = null, version = null) }
+    }
 
     fun save() {
         val serverId = serverId ?: return
@@ -105,7 +127,9 @@ class SeerrSettingsViewModel(
         viewModelScope.launch {
             try {
                 val version = connector.open(state.address.trim(), state.apiKey, null).check()
-                settings.save(serverId, RequestServer(state.address.trim(), state.apiKey))
+                val server = RequestServer(state.address.trim(), state.apiKey)
+                settings.save(serverId, server)
+                saved = server
                 local.update { it.copy(checking = false, configured = true, version = version) }
             } catch (failure: SourceException) {
                 local.update { it.copy(checking = false, problem = failure.problem()) }
@@ -117,6 +141,7 @@ class SeerrSettingsViewModel(
         val serverId = serverId ?: return
         viewModelScope.launch {
             settings.clear(serverId)
+            saved = null
             local.value = SeerrSettingsState()
         }
     }
@@ -248,4 +273,5 @@ private val SeerrProblem.message: Int
             SeerrProblem.Key -> R.string.seerr_error_key
             SeerrProblem.NotSeerr -> R.string.seerr_error_not_seerr
             SeerrProblem.Other -> R.string.seerr_error_other
+            SeerrProblem.NotAllowed -> R.string.seerr_error_not_allowed
         }

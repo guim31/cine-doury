@@ -132,7 +132,8 @@ fun SettingsScreen(
                         onClick = { navigation.page(section) },
                     ),
                 )
-                if (section == SettingsSection.Network) {
+                // The key of Seerr is the administrator's (S5).
+                if (section == SettingsSection.Network && session.profile.user.isAdministrator) {
                     add(
                         SettingItem.Action(
                             key = SettingsPreview.SEARCH,
