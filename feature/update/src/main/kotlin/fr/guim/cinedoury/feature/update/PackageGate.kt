@@ -14,6 +14,12 @@ sealed interface InstallResult {
     ) : InstallResult
 }
 
+/** What an APK says it is (S6): its package and the versionCode Android compares. */
+data class ArchiveIdentity(
+    val packageName: String,
+    val versionCode: Long,
+)
+
 /**
  * What the update needs of Android (`SPEC.md` § 4.18), behind an interface so that the rules are
  * tested without it ([AndroidPackageGate] on the device).
@@ -28,8 +34,21 @@ interface PackageGate {
     /** Those of [apk]; null when Android cannot read it. */
     fun archiveSigners(apk: File): Set<String>?
 
-    /** Gives [apk] to `PackageInstaller`. */
-    suspend fun install(apk: File): InstallResult
+    /** The package of the installed app. */
+    val packageName: String
+
+    /** The package and the versionCode of [apk]; null when Android cannot read it (S6). */
+    fun archiveIdentity(apk: File): ArchiveIdentity?
+
+    /**
+     * Gives [apk] to `PackageInstaller`: [InstallResult.Started] once Android asks the user, or why
+     * not. What Android says once the user answered (refused, failed) goes to [onFinished] (S6); a
+     * success restarts the app.
+     */
+    suspend fun install(
+        apk: File,
+        onFinished: (InstallResult) -> Unit = {},
+    ): InstallResult
 
     /** Opens the screen of Android where « Sources inconnues » is given to the app. */
     fun openUnknownSourcesSettings()

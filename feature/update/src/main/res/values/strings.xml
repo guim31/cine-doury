@@ -37,4 +37,5 @@
     <string name="update_failed_install">Android a refusé l\'installation. Réessayez ; si cela recommence, envoyez le rapport de diagnostic.</string>
     <string name="update_retry">Réessayer</string>
     <string name="update_close">Fermer</string>
+    <string name="update_failed_inconsistent">Le fichier publié n\'est pas cette version de Ciné Doury. Rien n\'a été installé, et cette version ne vous sera plus proposée.</string>
 </resources>

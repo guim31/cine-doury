@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import fr.guim.cinedoury.core.data.StartupMode
 import fr.guim.cinedoury.core.data.home.ProfileKey
 import fr.guim.cinedoury.core.data.library.LibraryView
@@ -77,6 +78,8 @@ data class Browsing(
 data class UpdateMemory(
     val lastCheck: Instant? = null,
     val ignoredVersion: String? = null,
+    /** Releases whose APK was not the version or the app they said (S6): never offered again. */
+    val rejectedVersions: Set<String> = emptySet(),
 )
 
 /**
@@ -177,7 +180,11 @@ class AppPreferences(
 
     val updates: Flow<UpdateMemory> =
         store.data.map { prefs ->
-            UpdateMemory(prefs[LAST_UPDATE_CHECK]?.let(Instant::ofEpochMilli), prefs[IGNORED_VERSION])
+            UpdateMemory(
+                prefs[LAST_UPDATE_CHECK]?.let(Instant::ofEpochMilli),
+                prefs[IGNORED_VERSION],
+                prefs[REJECTED_VERSIONS].orEmpty(),
+            )
         }
 
     suspend fun setLastUpdateCheck(at: Instant) {
@@ -199,12 +206,9 @@ class AppPreferences(
         val keys = PinKeys(profile)
         store.edit { prefs ->
             if (failures == 0) prefs.remove(keys.failures) else prefs[keys.failures] = failures
-            if (lockedUntil ==
-                null
-            ) {
-                prefs.remove(keys.lockedUntil)
-            } else {
-                prefs[keys.lockedUntil] = lockedUntil.toEpochMilli()
+            when (lockedUntil) {
+                null -> prefs.remove(keys.lockedUntil)
+                else -> prefs[keys.lockedUntil] = lockedUntil.toEpochMilli()
             }
         }
     }
@@ -215,6 +219,11 @@ class AppPreferences(
         private val suffix = "@${profile.serverId}/${profile.userId}"
         val failures = intPreferencesKey("pin_failures$suffix")
         val lockedUntil = longPreferencesKey("pin_locked_until$suffix")
+    }
+
+    /** A release whose APK is not what it says (S6): never offered again. */
+    suspend fun rejectUpdate(version: String) {
+        store.edit { prefs -> prefs[REJECTED_VERSIONS] = prefs[REJECTED_VERSIONS].orEmpty() + version }
     }
 
     suspend fun setIgnoredVersion(version: String?) {
@@ -269,5 +278,6 @@ class AppPreferences(
         private val DEVICE_NAME = stringPreferencesKey("device_name")
         private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
         private val IGNORED_VERSION = stringPreferencesKey("ignored_version")
+        private val REJECTED_VERSIONS = stringSetPreferencesKey("rejected_versions")
     }
 }

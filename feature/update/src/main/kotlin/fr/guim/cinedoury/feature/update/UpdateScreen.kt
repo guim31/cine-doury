@@ -254,6 +254,10 @@ private fun UpdateFailure.text(): String =
             stringResource(R.string.update_failed_checksum)
         }
 
+        UpdateFailure.Inconsistent -> {
+            stringResource(R.string.update_failed_inconsistent)
+        }
+
         is UpdateFailure.Install -> {
             stringResource(R.string.update_failed_install)
         }
