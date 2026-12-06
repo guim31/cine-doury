@@ -12,7 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /**
- * A DataStore of preferences that starts over when its file cannot be read (S7, `SPEC.md` § 4.33):
+ * A DataStore of preferences that starts over when its file cannot be read (S7, `SPEC.md` § 4.34):
  * a settings file cut short (storage full, power lost) costs the settings, never a crash at every
  * start.
  */

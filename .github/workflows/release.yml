@@ -15,7 +15,7 @@ name: Release
 #   maintainer can run a workflow by hand: the secrets are never given to a pull request.
 # - Every pull request: the same jobs, dry run: signed with the debug key, never published.
 #
-# Three jobs (S2, SPEC.md § 4.33): the code built (Gradle, its plugins and dependencies, the scripts of
+# Three jobs (S2, SPEC.md § 4.34): the code built (Gradle, its plugins and dependencies, the scripts of
 # the ref) never sees the release key.
 # - build: the ref asked for, without any secret; the APKs unsigned, in an artifact.
 # - sign: the scripts of the commit of this workflow (never those of the ref built), no Gradle; zipalign,

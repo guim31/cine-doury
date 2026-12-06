@@ -6,7 +6,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The wait after wrong PINs (S4, `SPEC.md` § 4.33): [FREE_ATTEMPTS] tries, then 30 s, doubled at each
+ * The wait after wrong PINs (S4, `SPEC.md` § 4.34): [FREE_ATTEMPTS] tries, then 30 s, doubled at each
  * new failure, an hour at most. Kept on the device per profile (`AppPreferences.pinFailures`): leaving
  * the screen or restarting the app does not start it over. Ten thousand PINs then take months.
  */

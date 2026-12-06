@@ -53,7 +53,7 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * The PIN of the open profile, typed again before files are deleted (S4, `SPEC.md` § 4.33): a child
+ * The PIN of the open profile, typed again before files are deleted (S4, `SPEC.md` § 4.34): a child
  * on a profile left open does not empty the library. The app provides it ([LocalDeletionPin]); without
  * it (previews), no PIN is asked here, and [ItemManager.delete] refuses a profile with a PIN anyway.
  */

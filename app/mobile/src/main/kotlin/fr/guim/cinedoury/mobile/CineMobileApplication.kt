@@ -159,7 +159,7 @@ val requestsModule =
  * - its player with no passthrough, whatever the settings say, and the margin of the phone (M2,
  *   `SPEC.md` § 4.27): about 2 min in memory ([PlayerBuffer.phone], by the heap of the app), then the
  *   disk up to « Marge de lecture » ([Nomad]), through the address the session uses now;
- * - its choice of address (S1, `SPEC.md` § 4.33): a phone joins any Wi-Fi, where a cleartext local
+ * - its choice of address (S1, `SPEC.md` § 4.34): a phone joins any Wi-Fi, where a cleartext local
  *   address proves nothing; in « Automatique », the `https://` address alone when the server has one.
  */
 val phoneModule =

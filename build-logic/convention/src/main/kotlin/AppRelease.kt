@@ -34,7 +34,7 @@ fun versionCodeOf(version: String): Int {
  *   machine), the release APK falls back on the debug key.
  * - `CINE_DOURY_UNSIGNED=true`: the release APK is left unsigned. The release workflow builds so,
  *   without any secret, and signs the APK in a job of its own, which runs no Gradle (S2, `SPEC.md`
- *   § 4.33): the code built never sees the release key.
+ *   § 4.34): the code built never sees the release key.
  */
 fun ApplicationExtension.versionAndSigning(project: Project) {
     val version = project.releaseVersion()

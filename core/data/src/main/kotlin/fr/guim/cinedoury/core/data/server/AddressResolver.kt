@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
  * the saved one (same id): on another network, the same local address may lead elsewhere. The
  * setting « Basculement automatique » (`SPEC.md` § 4.17) may keep to one of them.
  *
- * A [roaming] device (the phone, S1, `SPEC.md` § 4.33) joins any network: the id that answers at a
+ * A [roaming] device (the phone, S1, `SPEC.md` § 4.34) joins any network: the id that answers at a
  * cleartext local address is public and proves nothing, and the token would follow in clear. In
  * « Automatique », as soon as the server has an `https://` address, it uses only those; a cleartext
  * address stays for « Réseau local seulement », or when the server has nothing else.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Signs the release APKs the build job left unsigned in dist/<app>/ (S2, SPEC.md § 4.33), in a job that
+# Signs the release APKs the build job left unsigned in dist/<app>/ (S2, SPEC.md § 4.34), in a job that
 # runs no Gradle and no script of the code built: this script comes from the commit of the workflow.
 # zipalign then apksigner, then the checks of verify-apk.sh again (version, package, one signer, never
 # the debug key) and a new SHA-256. With SIGNED=true, the release key (RELEASE_KEYSTORE_FILE, PKCS12,
