@@ -138,9 +138,22 @@ class JellyfinLongSeriesIntegrationTest {
         repeat(WAITS) {
             pause(2_000)
             val series = series()
-            if (series != null && episodes(series.id).size == SEASONS * EPISODES + 3) return series
+            if (series != null && episodes(series.id).size == SEASONS * EPISODES + 3) {
+                scanDone()
+                return series
+            }
         }
         error("the series was not scanned in time")
+    }
+
+    /** Waits for the scan the server runs (`RefreshLibrary`, every library) to end. */
+    private suspend fun LibrarySource.scanDone() {
+        pause(1_000)
+        repeat(WAITS) {
+            if (!manage.scanStatus().running) return
+            pause(1_000)
+        }
+        error("the scan did not end")
     }
 
     private fun delete(
@@ -221,6 +234,9 @@ class JellyfinLongSeriesIntegrationTest {
                 delete(last, series)
                 val library = last.libraries().single { it.name == "Séries" }
                 last.manage.scan(library.id, LibraryScan.NewFiles)
+                // The scan reads every library again: the next tests must not read while it runs (the
+                // collections of « Films » were seen incomplete in CI).
+                last.scanDone()
             }
         }
 
