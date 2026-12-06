@@ -44,6 +44,31 @@ Relecture de sécurité de la 1.0.6 (les deux applis, sauf mention) :
   une version précédente ne plante plus.
 - Publication (pour le mainteneur) : la clé de signature n'est plus jamais donnée au code construit.
 
+Relecture de l'interface de la 1.0.6 (les deux applis, sauf mention) :
+
+- **Fiches de série plus rapides**, surtout à distance : la fiche lit sa saison affichée seulement, sans
+  attendre le reste, et le bouton principal vient du serveur (« À suivre ») ; l'accueil ne relit plus
+  tout à chaque retour (au plus une fois par minute) et s'arrête quand on le quitte ; les filtres d'une
+  bibliothèque sont lus à l'ouverture de leur panneau.
+- **Tri « Aléatoire »** : chaque titre une fois, sans doublon ni absent ; le téléphone ne se ferme plus
+  en faisant défiler la grille.
+- **Spéciaux à leur place** : un épisode spécial apparaît, marqué « Spécial », dans la saison où il a
+  été diffusé (si le serveur le sait), l'enchaînement le respecte, et l'onglet « Spéciaux » est le
+  dernier.
+- **Séries à beaucoup de saisons** (TV) : les onglets défilent, chaque saison est joignable ;
+  « Marquer la saison comme vue » est sous les onglets.
+- Des épisodes qui n'ont pas pu être lus le disent, avec « Réessayer », au lieu de « Rien à lire ».
+- « Vu » et favori d'une fiche se retrouvent partout (accueil, bibliothèques, série), et un double
+  appui ne s'emmêle plus.
+- L'accueil garde une rangée qui n'a pas pu être lue et le signale (« Accueil pas à jour ») ; un film
+  fini quitte « Reprendre » même si le serveur ne le sait pas encore.
+- Recherche : un profil enfant ne voit plus, le temps que le serveur réponde, des titres d'un autre
+  profil (index des titres par profil, refait une fois après la mise à jour).
+- Petites corrections : saut A–Z du téléphone qui finissait sur une autre lettre, heure de fin qui
+  suit l'horloge, « Monter » rapide dans la personnalisation, double OK qui ouvrait deux fiches,
+  « À suivre » vide en cas d'erreur, dossiers de plus de 200 éléments, sélection marquée vue sans
+  recharger la grille, résultats de recherche qui clignotaient pendant la mise à jour de l'index.
+
 ## 1.0.6 — 07/11/2026
 
 Notes de version : [`docs/releases/v1.0.6.md`](docs/releases/v1.0.6.md).

@@ -81,3 +81,25 @@ adb shell getprop ro.config.low_ram; adb shell dumpsys activity | grep -i "memor
 
 Les caches d'images suivent `ActivityManager.memoryClass` et `isLowRamDevice` (`ImageBudget`,
 `SPEC.md` § 4.20) ; le rapport de diagnostic les donne aussi.
+
+## 6. Fiche d'une longue série (relecture de l'interface, U2, 06/12/2026)
+
+`JellyfinLongSeriesIntegrationTest` (CI, job d'intégration ; en session :
+`JELLYFIN_URL=http://localhost:8096 JELLYFIN_MEDIA_DIR=/tmp/cine-doury-media ./gradlew :source:jellyfin:integrationTest --tests '*LongSeries*'`)
+fabrique une série de 6 saisons de 50 épisodes et 3 spéciaux, puis mesure ce que la fiche lit avant
+d'afficher ses épisodes, cinq fois, une session neuve à chaque fois (préférences non gardées), le
+chemin de la 1.0.6 contre le nouveau. Imprimé dans le journal du test (`U2 …`).
+
+| Chemin | Requêtes | Épisodes lus | Médiane, Jellyfin local |
+|---|---|---|---|
+| 1.0.6 : élément et `/Users/Me`, puis saisons et **tous** les épisodes | 4 | 309 Ko (300 épisodes et 3 spéciaux) | 74 à 90 ms |
+| maintenant : élément, préférences, saisons, `Resume` et `NextUp` ensemble, puis **la saison affichée** | 6 (5 quand les préférences sont gardées) | 52 Ko (50 épisodes et un spécial) | 68 à 78 ms |
+
+Lecture : en local, sans latence ni débit limité, le temps change peu ; deux allers-retours en série
+de part et d'autre. Ce qui change en 4G, c'est le volume (≈ 0,6 s de moins à 0,5 Mo/s pour cette
+série ; les synopsis et les noms d'images d'une vraie série pèsent davantage), et la file : 12
+requêtes par hôte au lieu de 5, et l'accueil qui ne relance plus 25 à 30 requêtes à chaque retour
+(au plus une fois par minute, arrêté quand on le quitte, chaque liste lue une fois au lieu de deux
+pour « Reprendre » et les ajouts récents). **À mesurer sur appareil** : ouvrir à distance (4G) la fiche
+d'une longue série juste après être revenu à l'accueil, chronomètre ou trace Perfetto
+(`CineDoury.openDetails`).
