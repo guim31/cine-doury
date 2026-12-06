@@ -18,6 +18,8 @@ import fr.guim.cinedoury.core.data.library.LibraryStateRepository
 import fr.guim.cinedoury.core.data.library.LibraryTab
 import fr.guim.cinedoury.core.data.library.LibraryView
 import fr.guim.cinedoury.core.data.library.PagedItems
+import fr.guim.cinedoury.core.data.manage.ChangeKind
+import fr.guim.cinedoury.core.data.manage.ItemChange
 import fr.guim.cinedoury.core.data.manage.ManageUpdates
 import fr.guim.cinedoury.core.model.FilterOptions
 import fr.guim.cinedoury.core.model.ItemFilters
@@ -34,6 +36,7 @@ import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.MetadataRefresh
 import fr.guim.cinedoury.core.model.ScanStatus
 import fr.guim.cinedoury.core.model.SortField
+import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.source.SourceException
 import fr.guim.cinedoury.core.ui.Events
 import fr.guim.cinedoury.core.ui.RailState
@@ -133,6 +136,9 @@ class LibraryViewModel(
         )
     private var noticeJob: Job? = null
     private var saving: Job? = null
+    private var optionsJob: Job? = null
+    private var jumping: Job? = null
+    private var optionsFailed = false
 
     /** The item focused last; written at each step of the focus, never emitted ([LibraryActions.focusedIndex]). */
     override var focusedIndex: Int? = null
@@ -178,7 +184,8 @@ class LibraryViewModel(
             val remembered = profile?.let { states.load(it, libraryId) } ?: LibraryState()
             local.update { it.copy(library = known, browse = remembered, restored = true) }
             reload(around = remembered.position)
-            loadOptions()
+            // The genres of the « Genres » tab come with the values of the filters.
+            if (remembered.tab == LibraryTab.Genres) needOptions()
         }
         if (manager != null) {
             viewModelScope.launch {
@@ -190,7 +197,12 @@ class LibraryViewModel(
         // same place (J6).
         manageUpdates?.let { flow ->
             viewModelScope.launch {
-                flow.updates.collect { reload(around = position) }
+                flow.updates.collect { change ->
+                    // « Vu » changes a card where it is, by [markSelection] or [UserDataUpdates]: the
+                    // grid was read again once per item of a selection, losing its focus (audit).
+                    val watched = change is ItemChange.Changed && change.kind == ChangeKind.Watched
+                    if (!watched) reload(around = position)
+                }
             }
         }
         // « Vu » or a favourite from the menu of a card, a position left by the player: the card
@@ -250,22 +262,30 @@ class LibraryViewModel(
                 local.update { it.copy(nextUp = null) }
                 viewModelScope.launch {
                     val episodes = guardedOrNull { source.nextUp(libraryId, since = null, limit = NEXT_UP_LIMIT) }
-                    local.update { it.copy(nextUp = episodes.orEmpty()) }
+                    // Null after a failure: the screen shows the error, not an empty tab.
+                    episodes?.let { found -> local.update { it.copy(nextUp = found) } }
                 }
             }
 
             // The genres come with the filter values.
-            LibraryTab.Genres -> {}
+            LibraryTab.Genres -> {
+                needOptions()
+            }
         }
     }
 
-    private fun loadOptions() {
+    /** Reads the values of the filters once, when first wanted (U2); again after a failure. */
+    override fun needOptions() {
         val source = active?.library ?: return
-        viewModelScope.launch {
-            val kinds = query().kinds
-            val options = guardedOrNull { source.filterOptions(libraryId, kinds) }
-            local.update { it.copy(options = options ?: FilterOptions()) }
-        }
+        if ((local.value.options != null && !optionsFailed) || optionsJob?.isActive == true) return
+        optionsJob =
+            viewModelScope.launch {
+                val kinds = query().kinds
+                val read = guardedOrNull { source.filterOptions(libraryId, kinds) }
+                optionsFailed = read == null
+                // Empty after a failure, so that the panel shows; read again when wanted again.
+                local.update { it.copy(options = read ?: FilterOptions()) }
+            }
     }
 
     private suspend fun <T> guarded(block: suspend () -> T): T =
@@ -347,30 +367,37 @@ class LibraryViewModel(
         viewModelScope.launch { states.save(profile, libraryId, state) }
     }
 
-    /** Jumps to the first title at [letter] (« # » for the titles that start with a digit or a sign). */
+    /**
+     * Jumps to the first title at [letter] (« # » for the titles that start with a digit or a sign).
+     * A new letter cancels the one before (U9): a finger sliding along the bar of the phone asks for
+     * each letter it crosses, and the answers came back in any order (stopped on « M », the grid ended
+     * on « K »).
+     */
     override fun jumpTo(letter: String) {
         val source = active?.library ?: return
-        viewModelScope.launch {
-            val index =
-                if (letter ==
-                    DIGITS
-                ) {
-                    0
-                } else {
-                    guardedOrNull { reading?.countBelow(letter) ?: source.count(query().copy(titleBelow = letter)) }
-                        ?: return@launch
-                }
-            val total = pager.items.value.total ?: return@launch
-            val target = index.coerceAtMost((total - 1).coerceAtLeast(0))
-            pager.request(target)
-            jumps.send(Jump(target))
-        }
+        jumping?.cancel()
+        jumping =
+            viewModelScope.launch {
+                val index =
+                    if (letter ==
+                        DIGITS
+                    ) {
+                        0
+                    } else {
+                        guardedOrNull { reading?.countBelow(letter) ?: source.count(query().copy(titleBelow = letter)) }
+                            ?: return@launch
+                    }
+                val total = pager.items.value.total ?: return@launch
+                val target = index.coerceAtMost((total - 1).coerceAtLeast(0))
+                pager.request(target)
+                jumps.send(Jump(target))
+            }
     }
 
     override fun retry() {
         local.update { it.copy(error = null) }
         if (pager.items.value.error != null) pager.retry() else reload(position)
-        if (local.value.options == null) loadOptions()
+        if (optionsFailed) needOptions()
     }
 
     private suspend fun managed(block: suspend (ItemManager) -> Unit): Boolean {
@@ -442,7 +469,9 @@ class LibraryViewModel(
                 .orEmpty()
         if (chosen.isEmpty()) return
         viewModelScope.launch {
-            if (managed { it.setPlayed(chosen, played) }) {
+            var changed: Map<ItemId, UserData> = emptyMap()
+            if (managed { changed = it.setPlayed(chosen, played) }) {
+                changed.forEach { (id, data) -> pager.update(id) { item -> item.copy(userData = data) } }
                 local.update { it.copy(selection = null) }
                 show(ManageNotice.SelectionDone)
             }

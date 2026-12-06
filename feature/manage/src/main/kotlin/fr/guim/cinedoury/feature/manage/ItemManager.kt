@@ -17,6 +17,7 @@ import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.MetadataRefresh
 import fr.guim.cinedoury.core.model.RemoteImages
 import fr.guim.cinedoury.core.model.ScanStatus
+import fr.guim.cinedoury.core.model.UserData
 import fr.guim.cinedoury.core.source.ManageSource
 import fr.guim.cinedoury.core.source.SourceException
 
@@ -137,14 +138,18 @@ class ItemManager(
         onProgress: (Int, Int) -> Unit,
     ): List<MediaItem> = source.missingFiles(library, onProgress)
 
-    /** Marks [items] watched or not, one after the other; the libraries read them again. */
+    /**
+     * Marks [items] watched or not, one after the other; returns their new data, which the screen
+     * puts on its cards. Other screens learn it once each item is done.
+     */
     suspend fun setPlayed(
         items: List<ItemId>,
         played: Boolean,
-    ) {
+    ): Map<ItemId, UserData> {
         val library = sessions.active.value?.library ?: throw SourceException.Unauthorized()
-        items.forEach { library.setPlayed(it, played) }
+        val data = items.associateWith { library.setPlayed(it, played) }
         items.forEach { repository.changed(it, ChangeKind.Watched) }
+        return data
     }
 
     companion object {

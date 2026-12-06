@@ -498,6 +498,7 @@ private fun FilterSheet(
 ) {
     val filters = state.browse.filters
     val options = state.options
+    LaunchedEffect(Unit) { actions.needOptions() }
     MobileSheet(
         title = stringResource(R.string.panel_filters),
         subtitle =

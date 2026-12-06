@@ -95,6 +95,12 @@ interface LibraryActions {
 
     fun retry()
 
+    /**
+     * The values of the filters are wanted: the panel opened, or the « Genres » tab. Read then, not
+     * at each opening of the library (U2: five requests most visits never used).
+     */
+    fun needOptions() {}
+
     // Management (J6); nothing by default (screenshots).
 
     fun scan(mode: LibraryScan) {}
@@ -142,10 +148,23 @@ internal fun LibraryContent(
 
         browse.tab == LibraryTab.NextUp -> {
             val episodes = state.nextUp
-            if (episodes == null) {
-                SkeletonGrid(LibraryView.Thumbnails, contentEnd)
-            } else {
-                EpisodeGrid(episodes, sources, menu, onOpen, onFocused, contentEnd)
+            when {
+                // A failure says so, never an empty tab (audit de l'interface).
+                episodes == null && state.error != null -> {
+                    SourceErrorPanel(
+                        error = state.error,
+                        onRetry = actions::retry,
+                        modifier = Modifier.padding(top = CineSpacing.l),
+                    )
+                }
+
+                episodes == null -> {
+                    SkeletonGrid(LibraryView.Thumbnails, contentEnd)
+                }
+
+                else -> {
+                    EpisodeGrid(episodes, sources, menu, onOpen, onFocused, contentEnd)
+                }
             }
         }
 
