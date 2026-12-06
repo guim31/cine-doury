@@ -6,6 +6,10 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+## 1.1.0 — 06/12/2026
+
+Notes de version : [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md).
+
 Accueil (les deux applis) :
 
 - **Une rangée de saison** apparaît d'elle-même : « Noël » du 1er décembre au 6 janvier, « Halloween »
