@@ -261,6 +261,12 @@ jobs:
       - name: Failure summary
         if: failure()
         run: ci/failure-summary.sh gradle.log
+      # The tags TMDb gives to known Christmas and Halloween films (F1): a measure, never a failure.
+      - name: Seasonal tags from TMDb
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: ci/jellyfin/season-tags.sh http://localhost:8096 /tmp/cine-doury-media
       - name: Reports
         if: always()
         uses: actions/upload-artifact@v7
