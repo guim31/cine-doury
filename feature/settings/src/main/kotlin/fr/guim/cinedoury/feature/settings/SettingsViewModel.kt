@@ -316,6 +316,14 @@ class SettingsViewModel(
         viewModelScope.launch { preferences.setNetworkMode(mode) }
     }
 
+    /** The phone (S1): the choice of address applies at once, on the network of the moment. */
+    fun setNetworkModeNow(mode: NetworkMode) {
+        viewModelScope.launch {
+            preferences.setNetworkMode(mode)
+            sessions.followNetwork()
+        }
+    }
+
     fun setDeviceName(name: String?) {
         viewModelScope.launch { preferences.setDeviceName(name) }
     }

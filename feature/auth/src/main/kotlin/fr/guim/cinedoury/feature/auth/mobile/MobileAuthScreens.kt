@@ -263,7 +263,12 @@ fun MobileAddressScreen(
                         R.string.address_placeholder
                     },
                 ),
-            error = stringResource(R.string.address_invalid).takeIf { state.invalid },
+            error =
+                when {
+                    state.insecure -> stringResource(R.string.address_remote_insecure)
+                    state.invalid -> stringResource(R.string.address_invalid)
+                    else -> null
+                },
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Go,
             onAction = onSubmit,

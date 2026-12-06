@@ -85,4 +85,70 @@ class AddressResolverTest {
                 ).resolve(saved.copy(remoteAddress = null), NetworkMode.RemoteOnly)
             assertEquals(local, noRemote.address)
         }
+
+    // S1: the phone joins any network, where the public id of the server proves nothing.
+
+    private val phone = { source: InMemorySource -> AddressResolver(source, roaming = true) }
+
+    @Test
+    fun `the phone in automatic never tries the cleartext local address when an https one exists`() =
+        runTest {
+            val source = InMemorySource(server = home)
+            val connection = phone(source).resolve(saved)
+            assertEquals(remote, connection.address)
+            assertEquals(ConnectionMode.Remote, connection.mode)
+            assertEquals(listOf(remote), source.serverInfoCalls)
+            // Even when the remote address is silent: no fallback to the cleartext one.
+            source.unreachable += remote
+            assertFailsWith<SourceException.Unreachable> { phone(source).resolve(saved) }
+            assertEquals(listOf(remote, remote), source.serverInfoCalls)
+        }
+
+    @Test
+    fun `the phone without a remote address keeps the local one`() =
+        runTest {
+            val connection = phone(InMemorySource(server = home)).resolve(saved.copy(remoteAddress = null))
+            assertEquals(local, connection.address)
+        }
+
+    @Test
+    fun `the phone with a cleartext remote address tries both, as before`() =
+        runTest {
+            val cleartext = ServerAddress.of("http://203.0.113.5:8096")
+            val connection = phone(InMemorySource(server = home)).resolve(saved.copy(remoteAddress = cleartext))
+            assertEquals(local, connection.address)
+        }
+
+    @Test
+    fun `the phone with an https local address tries it first`() =
+        runTest {
+            val secureLocal = ServerAddress.of("https://jellyfin.example.com")
+            val connection = phone(InMemorySource(server = home)).resolve(saved.copy(localAddress = secureLocal))
+            assertEquals(secureLocal, connection.address)
+            assertEquals(ConnectionMode.Local, connection.mode)
+        }
+
+    @Test
+    fun `the phone in local only uses the local address the user chose`() =
+        runTest {
+            val connection = phone(InMemorySource(server = home)).resolve(saved, NetworkMode.LocalOnly)
+            assertEquals(local, connection.address)
+        }
+
+    @Test
+    fun `the phone in remote only uses the remote address`() =
+        runTest {
+            val source = InMemorySource(server = home)
+            assertEquals(remote, phone(source).resolve(saved, NetworkMode.RemoteOnly).address)
+            assertEquals(listOf(remote), source.serverInfoCalls)
+        }
+
+    @Test
+    fun `the TV in automatic keeps the local address first`() =
+        runTest {
+            val source = InMemorySource(server = home)
+            assertEquals(local, AddressResolver(source).resolve(saved).address)
+            assertEquals(listOf(local), source.serverInfoCalls)
+            assertEquals(local, AddressResolver(source).resolve(saved.copy(remoteAddress = null)).address)
+        }
 }

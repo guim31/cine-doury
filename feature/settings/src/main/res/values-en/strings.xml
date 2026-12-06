@@ -311,4 +311,8 @@
     <string name="mobile_remote_address">Remote address</string>
     <string name="mobile_address_none">None</string>
     <string name="mobile_remote_address_none">None: away from home, the server will be unreachable</string>
+    <!-- S1: the phone and the cleartext local address. -->
+    <string name="mobile_local_only">Local address only</string>
+    <string name="mobile_local_only_off">Off: the phone always goes through the remote address (https), even at home. Your connection never travels in clear.</string>
+    <string name="mobile_local_only_on">On: the phone uses the local address, in clear, and the server is unreachable away from home. Choose it only if the remote address does not answer from home.</string>
 </resources>

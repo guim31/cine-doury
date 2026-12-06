@@ -14,6 +14,7 @@ import fr.guim.cinedoury.core.data.DeviceIdentity
 import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.di.dataModule
 import fr.guim.cinedoury.core.data.index.IndexScheduler
+import fr.guim.cinedoury.core.data.server.AddressResolver
 import fr.guim.cinedoury.core.designsystem.image.ImageBudget
 import fr.guim.cinedoury.core.designsystem.image.addCineImages
 import fr.guim.cinedoury.core.designsystem.theme.CineMotion
@@ -157,10 +158,13 @@ val requestsModule =
  * - its capabilities without passthrough: a phone has no amplifier, the server sends audio it decodes;
  * - its player with no passthrough, whatever the settings say, and the margin of the phone (M2,
  *   `SPEC.md` § 4.27): about 2 min in memory ([PlayerBuffer.phone], by the heap of the app), then the
- *   disk up to « Marge de lecture » ([Nomad]), through the address the session uses now.
+ *   disk up to « Marge de lecture » ([Nomad]), through the address the session uses now;
+ * - its choice of address (S1, `SPEC.md` § 4.33): a phone joins any Wi-Fi, where a cleartext local
+ *   address proves nothing; in « Automatique », the `https://` address alone when the server has one.
  */
 val phoneModule =
     module {
+        single { AddressResolver(get(), roaming = true) }
         single { DeviceCapabilitiesReader(get(), allowPassthrough = false) }
         single { PlaybackCache(get()) }
         single<NetworkMonitor> { AndroidNetworkMonitor(get()) }

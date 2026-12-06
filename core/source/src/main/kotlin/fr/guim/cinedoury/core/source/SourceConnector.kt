@@ -69,6 +69,9 @@ data class QuickConnectRequest(
 value class ServerAddress private constructor(val url: String) {
     override fun toString(): String = url
 
+    /** Whether the token goes through TLS there (`https://`), the certificate checked by the system. */
+    val isSecure: Boolean get() = url.startsWith("https://")
+
     companion object {
         fun of(url: String): ServerAddress {
             val trimmed = url.trim().trimEnd('/')

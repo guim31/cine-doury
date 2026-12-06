@@ -16,6 +16,7 @@
     <string name="address_continue">Continue</string>
     <string name="address_local_title">Local address</string>
     <string name="address_local_subtitle">The address of the server on the home network, tried first at start.</string>
+    <string name="address_remote_insecure">A remote address must start with https://: with http://, your connection would cross the Internet in clear.</string>
     <string name="address_remote_title">Remote address</string>
     <string name="address_remote_subtitle">The public address of the server (https://…), tried when the local address does not answer. Leave empty to keep none.</string>
     <string name="address_save">Save</string>

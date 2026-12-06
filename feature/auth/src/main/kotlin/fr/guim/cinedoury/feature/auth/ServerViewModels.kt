@@ -90,6 +90,8 @@ data class AddressState(
     val mode: AddressMode,
     val text: String = "",
     val invalid: Boolean = false,
+    /** A remote address in cleartext (`http://`), refused (S1): the token would cross the Internet in clear. */
+    val insecure: Boolean = false,
     val busy: Boolean = false,
     val error: SourceException? = null,
 )
@@ -114,7 +116,7 @@ class AddressViewModel(
     }
 
     fun edit(text: String) {
-        mutableState.update { it.copy(text = text, invalid = false) }
+        mutableState.update { it.copy(text = text, invalid = false, insecure = false) }
     }
 
     fun submit() {
@@ -124,9 +126,14 @@ class AddressViewModel(
             save(null)
             return
         }
-        val address = AddressInput.parse(current.text)
+        val remote = current.mode == AddressMode.EditRemote
+        // A remote address is public: `https://` when no scheme is typed, and never in cleartext (S1).
+        val typed = current.text.trim()
+        val address = AddressInput.parse(if (remote && "://" !in typed) "https://$typed" else typed)
         if (address == null) {
             mutableState.update { it.copy(invalid = true) }
+        } else if (remote && !address.isSecure) {
+            mutableState.update { it.copy(insecure = true) }
         } else {
             save(address)
         }

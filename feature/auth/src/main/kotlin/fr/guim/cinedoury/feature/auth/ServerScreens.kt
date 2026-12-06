@@ -239,9 +239,12 @@ private fun AddressForm(
             focus = rememberCineFocus(AuthPreview.ADDRESS_FIELD),
             modifier = Modifier.testTag(AuthPreview.ADDRESS_FIELD),
         )
-        if (state.invalid) {
+        if (state.invalid || state.insecure) {
             Text(
-                text = stringResource(R.string.address_invalid),
+                text =
+                    stringResource(
+                        if (state.insecure) R.string.address_remote_insecure else R.string.address_invalid,
+                    ),
                 style = CineTheme.typography.caption,
                 color = CineTheme.colors.danger,
             )
