@@ -290,13 +290,13 @@ class SessionManager(
     /** Whether the open profile may delete files now: no PIN, or its PIN typed a moment ago (S4). */
     fun mayDelete(): Boolean {
         val profile = currentSession.value?.profile ?: return false
-        if (!profile.hasPin) return true
-        val (user, at) = pinConfirmedAt ?: return false
-        val elapsed =
-            java.time.Duration
-                .between(at, clock())
-                .seconds
-        return user == profile.user.id && elapsed in 0..DELETION_WINDOW_SECONDS
+        val confirmed =
+            pinConfirmedAt?.let { (user, at) ->
+                user == profile.user.id && java.time.Duration
+                    .between(at, clock())
+                    .seconds in 0..DELETION_WINDOW_SECONDS
+            } == true
+        return !profile.hasPin || confirmed
     }
 
     suspend fun setPin(
