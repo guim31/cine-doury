@@ -193,11 +193,49 @@ collection() {
 }
 collection "Le Phare : la saga" "Le Phare" "Retour au phare"
 collection "Les Étoiles filantes : la trilogie" "Les Étoiles filantes" "Les Étoiles filantes 2" "Les Étoiles filantes 3"
+# NAME:FILMS of each collection above, for the wait below.
+COLLECTIONS=("Le Phare : la saga:2" "Les Étoiles filantes : la trilogie:3")
 
 # Home preferences of the administrator (J2): libraries in the order Séries, Films, Spectacles (not
 # the alphabetical one), and « Spectacles » excluded from the home and from « Ajouts récents ».
 library_id() { api GET "/Library/VirtualFolders" | jq -r --arg n "$1" '.[] | select(.Name == $n) | .ItemId'; }
 films_id="$(library_id Films)"
+
+# The server links a new collection to the library a moment after POST /Collections answers: until
+# then « Films » neither lists it nor groups its films (on main, where the heavy jobs share the
+# runner, JellyfinBrowseIntegrationTest saw 1 collection of 2, and 44 titles instead of 42). Wait,
+# bounded, until the library shows what the tests read: every collection with all its films, and
+# the films grouped by collection.
+wait_collections() {
+  local names=() grouped_films=0 expected=0 total listed grouped name films count
+  for entry in "${COLLECTIONS[@]}"; do
+    names+=("${entry%:*}")
+    grouped_films=$((grouped_films + ${entry##*:}))
+  done
+  for _ in $(seq 1 120); do
+    total="$(api GET "/Items?ParentId=$films_id&Recursive=true&IncludeItemTypes=Movie&CollapseBoxSetItems=false&Limit=0" | jq -r .TotalRecordCount)"
+    expected=$((total - grouped_films + ${#COLLECTIONS[@]}))
+    listed="$(api GET "/Items?ParentId=$films_id&Recursive=true&IncludeItemTypes=BoxSet" | jq -c '[.Items[] | {Name, Id}]')"
+    grouped="$(api GET "/Items?ParentId=$films_id&Recursive=true&IncludeItemTypes=Movie&CollapseBoxSetItems=true&Limit=0" | jq -r .TotalRecordCount)"
+    local ready=true
+    for entry in "${COLLECTIONS[@]}"; do
+      name="${entry%:*}"
+      films="${entry##*:}"
+      id="$(jq -r --arg n "$name" '.[] | select(.Name == $n) | .Id' <<< "$listed")"
+      if [ -z "$id" ]; then ready=false; break; fi
+      count="$(api GET "/Items?ParentId=$id&Limit=0" | jq -r .TotalRecordCount)"
+      [ "$count" = "$films" ] || { ready=false; break; }
+    done
+    if $ready && [ "$grouped" = "$expected" ]; then
+      log "collections ready: ${#COLLECTIONS[@]} in Films, $grouped titles grouped"
+      return 0
+    fi
+    sleep 1
+  done
+  log "the collections are not in Films after 120 s: listed $listed, $grouped titles grouped (expected $expected)"
+  exit 1
+}
+wait_collections
 series_id="$(library_id Séries)"
 shows_id="$(library_id Spectacles)"
 config="$(api GET "/Users/$admin_id" | jq -c --arg f "$films_id" --arg s "$series_id" --arg x "$shows_id" \
