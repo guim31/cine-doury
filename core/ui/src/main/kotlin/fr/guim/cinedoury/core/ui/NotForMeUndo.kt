@@ -31,6 +31,9 @@ const val NOT_FOR_ME_UNDO = "not-for-me-undo"
 /** The few frames the menu takes to close and give the focus back to its card. */
 private const val MENU_FRAMES = 3
 
+/** How many frames the message keeps asking for the focus, about half a second. */
+private const val FOCUS_FRAMES = 30
+
 /**
  * The message of the last « Pas pour moi » (F2), with « Annuler », on the TV: it takes the focus once
  * the menu has closed, so that OK cancels; an arrow, or the end of its time, gives the focus back
@@ -55,7 +58,12 @@ fun NotForMeUndo(
     LaunchedEffect(notice) {
         if (preview != null) return@LaunchedEffect
         repeat(MENU_FRAMES) { withFrameNanos { } }
-        runCatching { button.requestFocus() }
+        // The mosaic recomposes when the title leaves it, a few frames later, and may take the focus
+        // back: asked again at each frame until the button holds it, a short while at most.
+        repeat(FOCUS_FRAMES) {
+            if (!focused) runCatching { button.requestFocus() }
+            withFrameNanos { }
+        }
         delay(CineMotion.UNDO_NOTICE_MILLIS.toLong())
         leave()
     }

@@ -61,7 +61,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Instant
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -172,12 +171,14 @@ class NotForMeFlowTest {
         }
         compose.holdOk()
         focusable("quick-${QuickOption.NotForMe.name}").performSemanticsAction(SemanticsActions.OnClick)
+        // « Annuler » takes the focus once the menu has closed (checked first: the message lasts 8 s of
+        // the test clock, which moves at each frame of the waits).
+        waitFor("« Annuler » focused") { runCatching { focusable(NOT_FOR_ME_UNDO).assertIsFocused() }.isSuccess }
         waitFor("the title out of the mosaic, another in its place") {
             (0 until TILES).all { shown(HomePreview.tonight(it)) } && mosaic().none { title in it }
         }
         waitFor("the server told") { source.calls["setNotForMe"] == 1 }
-        // « Annuler » takes the focus once the menu has closed; OK puts the title back.
-        waitFor("« Annuler » focused") { runCatching { focusable(NOT_FOR_ME_UNDO).assertIsFocused() }.isSuccess }
+        // OK puts the title back.
         compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         waitFor("the title back in the mosaic") { mosaic().any { title in it } }
         waitFor("the server told again") { source.calls["setNotForMe"] == 2 }
