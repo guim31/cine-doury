@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,14 +29,15 @@ import fr.guim.cinedoury.core.designsystem.theme.CineSpacing
 import fr.guim.cinedoury.core.designsystem.theme.CineTheme
 
 /**
- * A profile picture: the user's image, or the initial of [name] on a disc coloured from the name
- * (always the same colour for the same name).
+ * A profile picture: the user's image, or the initial of [name] on a disc of [color] (one of
+ * [fr.guim.cinedoury.core.designsystem.theme.ProfileColors], U12), else coloured from the name.
  */
 @Composable
 fun ProfileAvatar(
     name: String,
     modifier: Modifier = Modifier,
     size: Dp = CineSizes.avatarLarge,
+    color: Color? = null,
     image: (@Composable () -> Unit)? = null,
 ) {
     val (top, bottom) = remember(name) { artworkColors(name) }
@@ -44,7 +46,15 @@ fun ProfileAvatar(
             modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(top, bottom))),
+                .then(
+                    if (color !=
+                        null
+                    ) {
+                        Modifier.background(color)
+                    } else {
+                        Modifier.background(Brush.linearGradient(listOf(top, bottom)))
+                    },
+                ),
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
@@ -76,6 +86,7 @@ fun ProfileTile(
     icon: ImageVector? = null,
     focusRequester: FocusRequester? = null,
     focus: CineFocus = rememberCineFocus(),
+    color: Color? = null,
     image: (@Composable () -> Unit)? = null,
 ) {
     val colors = CineTheme.colors
@@ -107,7 +118,7 @@ fun ProfileTile(
                     )
                 }
             } else {
-                ProfileAvatar(name = name, image = image)
+                ProfileAvatar(name = name, color = color, image = image)
             }
         }
         Row(

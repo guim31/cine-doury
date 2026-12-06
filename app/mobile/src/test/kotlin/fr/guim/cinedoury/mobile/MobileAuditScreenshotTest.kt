@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import fr.guim.cinedoury.core.data.Profile
 import fr.guim.cinedoury.core.designsystem.mobile.CineMobileTheme
 import fr.guim.cinedoury.core.designsystem.theme.ThemeVariant
 import fr.guim.cinedoury.core.model.EpisodeInfo
@@ -15,7 +16,11 @@ import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.ItemKind
 import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.SmartPlay
+import fr.guim.cinedoury.core.model.User
+import fr.guim.cinedoury.core.model.UserId
 import fr.guim.cinedoury.core.ui.LocalClock
+import fr.guim.cinedoury.feature.auth.ProfilesState
+import fr.guim.cinedoury.feature.auth.mobile.MobileProfilesScreen
 import fr.guim.cinedoury.feature.details.DetailsState
 import fr.guim.cinedoury.feature.details.mobile.MobileDetailsScreen
 import fr.guim.cinedoury.feature.details.mobile.MobileDetailsTags
@@ -94,6 +99,27 @@ class MobileAuditScreenshotTest {
             .performScrollToNode(hasTestTag(MobileDetailsTags.episode(2)))
         compose.waitForIdle()
         captureScreenRoboImage("src/test/screenshots/272-special-dans-la-saison-sombre.png")
+    }
+
+    /** « Qui regarde ? » with two profiles of the same initial: two colours (U12). */
+    @Test
+    fun profiles() {
+        val profiles =
+            listOf("Rémi", "Rose", "Léa").mapIndexed { index, name ->
+                Profile(
+                    "home",
+                    User(UserId("user-$index"), name, isAdministrator = false, hasPassword = true),
+                    true,
+                    false,
+                )
+            }
+        compose.setContent {
+            CineMobileTheme(variant = ThemeVariant.Dark) {
+                MobileProfilesScreen(ProfilesState(profiles, loading = false), { null }, {}, {}, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/274-qui-regarde-meme-initiale-sombre.png")
     }
 
     private companion object {

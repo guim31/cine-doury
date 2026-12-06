@@ -198,6 +198,18 @@ class InMemorySource(
         revokedTokens += session.accessToken
     }
 
+    /** What the server now says of a user (a picture set after the sign-in, U12), by user id. */
+    val usersNow: MutableMap<UserId, User> = mutableMapOf()
+
+    /** The users read by [currentUser], in order. */
+    val currentUserReads: MutableList<UserId> = mutableListOf()
+
+    override suspend fun currentUser(session: Session): User {
+        if (session.accessToken in revokedTokens) throw SourceException.Unauthorized()
+        currentUserReads += session.user.id
+        return usersNow[session.user.id] ?: session.user
+    }
+
     override fun open(session: Session): LibrarySource = InMemoryLibrary(session)
 
     override fun imageUrl(server: ServerAddress, image: ImageRef, width: Int, height: Int): String =

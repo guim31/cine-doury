@@ -42,6 +42,8 @@ import fr.guim.cinedoury.core.designsystem.image.RemoteImage
 import fr.guim.cinedoury.core.designsystem.theme.CineSizes
 import fr.guim.cinedoury.core.designsystem.theme.CineSpacing
 import fr.guim.cinedoury.core.designsystem.theme.CineTheme
+import fr.guim.cinedoury.core.designsystem.theme.ProfileColors
+import fr.guim.cinedoury.core.model.ProfileColorSlots
 import fr.guim.cinedoury.core.ui.CollectEvents
 import fr.guim.cinedoury.core.ui.RemoteIndicator
 import fr.guim.cinedoury.core.ui.SourceErrorPanel
@@ -141,6 +143,7 @@ private fun ProfileRow(
     LaunchedEffect(profiles.isEmpty()) {
         if (profiles.isNotEmpty()) listState.scrollToItem(0)
     }
+    val colors = remember(profiles) { ProfileColorSlots.assign(profiles.map { it.user.id.value }) }
     LazyRow(
         state = listState,
         // Room for the scale and the halo of the focused avatar.
@@ -151,6 +154,8 @@ private fun ProfileRow(
         itemsIndexed(profiles, key = { _, profile -> profile.user.id.value }) { index, profile ->
             val url = avatarUrl(profile)
             ProfileTile(
+                // Two profiles never share a colour (U12): « R » and « R » side by side differ.
+                color = colors[profile.user.id.value]?.let(ProfileColors::of),
                 name = profile.user.name,
                 onClick = { onChoose(profile) },
                 locked = profile.hasPin,
@@ -286,6 +291,8 @@ private fun PinStatus(
             ProfileAvatar(
                 name = state.profile.user.name,
                 size = CineSizes.avatarMedium,
+                // Alone, without the other profiles: its preferred colour (U12).
+                color = ProfileColors.of(ProfileColorSlots.preferred(state.profile.user.id.value)),
                 image = avatar?.let { source -> { RemoteImage(source, null, null, Modifier.fillMaxSize()) } },
             )
             Text(text = state.profile.user.name, style = CineTheme.typography.title2, color = CineTheme.colors.text)

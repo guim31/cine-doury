@@ -71,6 +71,10 @@ class ContrastTest {
             // The ambient backdrop dims the brightest picture by `fond` at 60 %.
             val ambient = colors.background.copy(alpha = CineAmbient.DIM_ALPHA).compositeOver(Color.White)
             add(Pair("texte on the ambient backdrop", colors.text, ambient, TEXT))
+            // The white initial of a profile without a picture (U12): large text.
+            ProfileColors.palette.forEachIndexed { index, color ->
+                add(Pair("texte on the profile colour $index", colors.text, color, LARGE_TEXT))
+            }
         }
     }
 
@@ -86,6 +90,7 @@ class ContrastTest {
 
     private companion object {
         const val TEXT = 4.5
+        const val LARGE_TEXT = 3.0
         const val NON_TEXT = 3.0
         const val OFFSET = 0.05
     }

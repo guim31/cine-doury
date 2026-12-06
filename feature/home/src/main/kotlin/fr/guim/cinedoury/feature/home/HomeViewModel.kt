@@ -145,10 +145,11 @@ class HomeViewModel(
                 cached,
                 home.railHidden(profile),
                 icons.chosen(profile.serverId),
+                sessions.profileColor(profile.userId),
                 combine(refreshed, error, stale, preferences.browsing(profile)) { done, failure, partial, browsing ->
                     Refreshing(done, failure, partial, browsing)
                 },
-            ) { (libraries, rows, specs), hidden, chosen, refresh ->
+            ) { (libraries, rows, specs), hidden, chosen, color, refresh ->
                 val (done, failure, browsing) = Triple(refresh.done, refresh.failure, refresh.browsing)
                 val tonight = if (browsing.tonightMosaic) tonight(rows) else null
                 val shown =
@@ -162,6 +163,7 @@ class HomeViewModel(
                         RailState(
                             libraries = libraries.filterNot { it.id in hidden },
                             profileName = active.profile.user.name,
+                            profileColor = color,
                             avatar = avatar,
                             icons = chosen,
                         ),

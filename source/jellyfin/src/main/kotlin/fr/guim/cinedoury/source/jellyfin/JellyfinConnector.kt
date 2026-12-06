@@ -185,6 +185,15 @@ class JellyfinConnector internal constructor(
         }
     }
 
+    override suspend fun currentUser(session: Session): User =
+        jellyfinCall(what = "current user") {
+            api(session.server, session.accessToken)
+                .userApi
+                .getCurrentUser()
+                .content
+                .toModel()
+        }
+
     override fun open(session: Session): LibrarySource =
         JellyfinLibrarySource(api = api(session.server, session.accessToken), session = session, log = log)
 

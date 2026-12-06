@@ -35,6 +35,13 @@ interface SourceConnector {
     /** Ends [session] on the server: its token stops working. */
     suspend fun signOut(session: Session)
 
+    /**
+     * The user of [session] as the server knows them now: name and picture (U12; Jellyfin
+     * `/Users/Me`, which also answers for a user hidden from `/Users/Public`). Throws
+     * [SourceException.Unauthorized] for a token the server no longer accepts.
+     */
+    suspend fun currentUser(session: Session): User = session.user
+
     fun open(session: Session): LibrarySource
 
     /**

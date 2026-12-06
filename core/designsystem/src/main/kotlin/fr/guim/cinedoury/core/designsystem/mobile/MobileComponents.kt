@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -304,11 +305,21 @@ fun MobileAvatar(
     name: String,
     modifier: Modifier = Modifier,
     size: Dp = MobileSizes.avatarMedium,
+    // A profile's own colour (U12, `ProfileColors`); else coloured from the name.
+    color: Color? = null,
     image: (@Composable () -> Unit)? = null,
 ) {
     val (top, bottom) = remember(name) { artworkColors(name) }
+    val fill =
+        if (color !=
+            null
+        ) {
+            Modifier.background(color)
+        } else {
+            Modifier.background(Brush.linearGradient(listOf(top, bottom)))
+        }
     Box(
-        modifier = modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(top, bottom))),
+        modifier = modifier.size(size).clip(CircleShape).then(fill),
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
