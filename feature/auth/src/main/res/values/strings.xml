@@ -17,6 +17,7 @@
     <string name="address_continue">Continuer</string>
     <string name="address_local_title">Adresse locale</string>
     <string name="address_local_subtitle">L\'adresse du serveur sur le réseau de la maison, essayée en premier au démarrage.</string>
+    <string name="address_remote_insecure">Une adresse distante doit commencer par https://\u00A0: en http://, votre connexion passerait en clair sur Internet.</string>
     <string name="address_remote_title">Adresse distante</string>
     <string name="address_remote_subtitle">L\'adresse publique du serveur (https://…), essayée quand l\'adresse locale ne répond pas. Laissez vide pour n\'en garder aucune.</string>
     <string name="address_remote_placeholder" translatable="false">https://example.com</string>
@@ -63,4 +64,14 @@
     <string name="mobile_unreachable_both">Le serveur ne répond ni à son adresse de la maison, ni à son adresse à distance. Vérifiez votre connexion et l\'adresse à distance, puis réessayez.</string>
     <string name="mobile_add_remote">Ajouter une adresse à distance</string>
     <string name="mobile_edit_remote">Modifier l\'adresse à distance</string>
+    <plurals name="pin_locked_seconds">
+        <item quantity="one">Trop de codes incorrects. Nouvel essai possible dans %1$d seconde.</item>
+        <item quantity="many">Trop de codes incorrects. Nouvel essai possible dans %1$d secondes.</item>
+        <item quantity="other">Trop de codes incorrects. Nouvel essai possible dans %1$d secondes.</item>
+    </plurals>
+    <plurals name="pin_locked_minutes">
+        <item quantity="one">Trop de codes incorrects. Nouvel essai possible dans %1$d minute.</item>
+        <item quantity="many">Trop de codes incorrects. Nouvel essai possible dans %1$d minutes.</item>
+        <item quantity="other">Trop de codes incorrects. Nouvel essai possible dans %1$d minutes.</item>
+    </plurals>
 </resources>

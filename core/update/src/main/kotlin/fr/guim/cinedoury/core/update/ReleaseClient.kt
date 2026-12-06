@@ -1,6 +1,8 @@
 package fr.guim.cinedoury.core.update
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -78,15 +80,19 @@ class ReleaseClient(
 
     /**
      * Downloads [asset] into [target], telling [progress] the bytes read and the total (the size of the
-     * asset when the answer gives none).
+     * asset when the answer gives none). Cancelled (« Plus tard », S6), it stops at once: the call is
+     * cancelled, and [target] never stays half written.
      */
     suspend fun download(
         asset: ReleaseAsset,
         target: File,
         progress: (read: Long, total: Long) -> Unit,
     ) = withContext(Dispatchers.IO) {
+        val call = http.newCall(Request.Builder().url(asset.url).build())
+        val cancelling = coroutineContext.job.invokeOnCompletion { if (it != null) call.cancel() }
+        var complete = false
         try {
-            http.newCall(Request.Builder().url(asset.url).build()).execute().use { response ->
+            call.execute().use { response ->
                 if (response.code !in HTTP_OK) throw UpdateException.Http(response.code)
                 val total = response.body.contentLength().takeIf { it > 0 } ?: asset.size
                 target.parentFile?.mkdirs()
@@ -95,6 +101,7 @@ class ReleaseClient(
                         val buffer = ByteArray(BUFFER)
                         var read = 0L
                         while (true) {
+                            ensureActive()
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
@@ -104,9 +111,14 @@ class ReleaseClient(
                     }
                 }
             }
+            ensureActive()
+            complete = true
         } catch (error: IOException) {
-            target.delete()
+            ensureActive()
             throw UpdateException.Unreachable(error)
+        } finally {
+            cancelling.dispose()
+            if (!complete) target.delete()
         }
     }
 

@@ -80,4 +80,5 @@
     <string name="seerr_error_empty">Saisissez l\'adresse et la clé d\'API.</string>
     <!-- The phone and the tablet (M1). -->
     <string name="mobile_voice_denied">Le micro n\'est pas autorisé. Autorisez-le dans les réglages du téléphone.</string>
+    <string name="seerr_error_not_allowed">Réservé à un administrateur du serveur. Ouvrez un profil administrateur pour régler Seerr.</string>
 </resources>

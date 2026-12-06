@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.guim.cinedoury.core.data.ConnectionMode
 import fr.guim.cinedoury.core.data.Reach
 import fr.guim.cinedoury.core.data.SessionManager
+import fr.guim.cinedoury.core.data.prefs.NetworkMode
 import fr.guim.cinedoury.core.designsystem.component.CineIcons
 import fr.guim.cinedoury.core.designsystem.image.ImageSource
 import fr.guim.cinedoury.core.designsystem.image.RemoteImage
@@ -59,6 +60,7 @@ object MobileProfileTags {
     const val CONNECT_DEVICE = "profile-connect-device"
     const val LOCAL_ADDRESS = "profile-local-address"
     const val REMOTE_ADDRESS = "profile-remote-address"
+    const val LOCAL_ONLY = "profile-local-only"
     const val SWITCH = "profile-switch"
     const val SIGN_OUT = "profile-sign-out"
     const val CODE = "connect-code"
@@ -79,6 +81,11 @@ data class MobileProfileState(
     val remoteAddress: String? = null,
     /** Whether the server answers at one of them since the last change of network (F, M2). */
     val reach: Reach = Reach.Answers,
+    /**
+     * « Adresse locale seulement » (S1): with an `https://` remote address, the phone uses it alone,
+     * even at home, unless the user chooses the cleartext local address here.
+     */
+    val localOnly: Boolean = false,
 )
 
 /** Where the profile tab leads. */
@@ -125,9 +132,13 @@ fun MobileProfileRoute(
                 localAddress = current.server.localAddress?.url,
                 remoteAddress = current.server.remoteAddress?.url,
                 reach = reach,
+                localOnly = settings.network == NetworkMode.LocalOnly,
             ),
         onConnectDevice = navigation::connectDevice,
         onAddress = navigation::address,
+        onLocalOnly = { only ->
+            viewModel.setNetworkModeNow(if (only) NetworkMode.LocalOnly else NetworkMode.Automatic)
+        },
         onSwitchProfile = viewModel::switchProfile,
         onSignOut = viewModel::signOut,
         playback = playback,
@@ -148,6 +159,7 @@ fun MobileProfileScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     onAddress: (remote: Boolean) -> Unit = {},
+    onLocalOnly: (Boolean) -> Unit = {},
     playback: @Composable () -> Unit = {},
 ) {
     val colors = CineTheme.colors
@@ -234,6 +246,19 @@ fun MobileProfileScreen(
                 onClick = { onAddress(true) },
                 modifier = Modifier.testTag(MobileProfileTags.REMOTE_ADDRESS),
             )
+            // Only a secure remote address makes the phone leave the local one (S1).
+            if (state.remoteAddress?.startsWith("https://") == true) {
+                MobileListRow(
+                    title = stringResource(R.string.mobile_local_only),
+                    subtitle =
+                        stringResource(
+                            if (state.localOnly) R.string.mobile_local_only_on else R.string.mobile_local_only_off,
+                        ),
+                    icon = CineIcons.Home,
+                    onClick = { onLocalOnly(!state.localOnly) },
+                    modifier = Modifier.testTag(MobileProfileTags.LOCAL_ONLY),
+                )
+            }
             playback()
             MobileListRow(
                 title = stringResource(R.string.switch_profile),

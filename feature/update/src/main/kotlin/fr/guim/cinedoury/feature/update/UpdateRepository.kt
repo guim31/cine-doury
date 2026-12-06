@@ -10,13 +10,18 @@ import fr.guim.cinedoury.core.update.UpdateException
 import fr.guim.cinedoury.core.update.UpdatePolicy
 import fr.guim.cinedoury.core.update.UpdateStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -78,6 +83,9 @@ sealed interface UpdateFailure {
     /** The file is not the one published (SHA-256), or none was published. */
     data object Checksum : UpdateFailure
 
+    /** The APK is not the app, or not the version, its release says (S6): never offered again. */
+    data object Inconsistent : UpdateFailure
+
     /** Android refused the APK, with its own words. */
     data class Install(
         val message: String?,
@@ -119,6 +127,9 @@ class UpdateRepository(
     val state: StateFlow<UpdateState> = local.asStateFlow()
     private var job: Job? = null
     private var installing: Job? = null
+
+    /** One download at a time, into one file (S6). */
+    private val downloading = Mutex()
     private var checkedAtStart = false
 
     /**
@@ -131,6 +142,7 @@ class UpdateRepository(
         checkedAtStart = true
         val memory = preferences.updates.first()
         local.update { it.copy(lastCheck = memory.lastCheck) }
+        purgeDownloads()
         if (!UpdatePolicy.shouldCheckAtStart(current, memory.lastCheck, clock.instant())) return false
         read(memory.ignoredVersion)
         return (local.value.phase as? UpdatePhase.Available)?.ignored == false
@@ -150,7 +162,8 @@ class UpdateRepository(
         local.update { it.copy(phase = UpdatePhase.Checking) }
         val phase =
             failures(release = null) {
-                val releases = client.releases()
+                val rejected = preferences.updates.first().rejectedVersions
+                val releases = client.releases().filterNot { it.version.name in rejected }
                 val now = clock.instant()
                 preferences.setLastUpdateCheck(now)
                 local.update { it.copy(lastCheck = now) }
@@ -179,7 +192,13 @@ class UpdateRepository(
             local.update { it.copy(phase = UpdatePhase.PermissionMissing(release)) }
             return
         }
-        job = scope.launch { download(release) }
+        val previous = job
+        job =
+            scope.launch {
+                // A download stopped by « Plus tard » ends before this one writes the same file.
+                previous?.cancelAndJoin()
+                downloading.withLock { download(release) }
+            }
     }
 
     /** Back from the settings of Android: the permission may have been given. */
@@ -191,25 +210,63 @@ class UpdateRepository(
 
     private suspend fun download(release: Release) {
         val file = File(downloads, release.apk.name)
-        val phase =
-            failures(release) {
-                local.update { it.copy(phase = UpdatePhase.Downloading(release, 0f)) }
-                client.download(release.apk, file) { read, total ->
-                    val progress = if (total > 0) (read.toFloat() / total).coerceIn(0f, 1f) else 0f
-                    local.update { it.copy(phase = UpdatePhase.Downloading(release, progress)) }
+        var phase: UpdatePhase? = null
+        try {
+            phase =
+                failures(release) {
+                    local.update { it.copy(phase = UpdatePhase.Downloading(release, 0f)) }
+                    client.download(release.apk, file) { read, total ->
+                        val progress = if (total > 0) (read.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        // Never back to « Téléchargement » once « Plus tard » left it (S6).
+                        local.update {
+                            if (it.phase is UpdatePhase.Downloading) {
+                                it.copy(phase = UpdatePhase.Downloading(release, progress))
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                    val sums = release.checksum ?: throw UpdateException.NoChecksum()
+                    val expected =
+                        Checksums.parse(client.text(sums), release.apk.name) ?: throw UpdateException.NoChecksum()
+                    Checksums.verify(file, expected)
+                    checked(release, file)
                 }
-                val sums = release.checksum ?: throw UpdateException.NoChecksum()
-                val expected =
-                    Checksums.parse(client.text(sums), release.apk.name) ?: throw UpdateException.NoChecksum()
-                Checksums.verify(file, expected)
-                if (SignatureCheck.differs(gate.installedSigners(), gate.archiveSigners(file))) {
-                    UpdatePhase.SignatureMismatch(release)
-                } else {
-                    UpdatePhase.Ready(release)
-                }
-            }
-        if (phase !is UpdatePhase.Ready) file.delete()
-        local.update { it.copy(phase = phase) }
+            local.update { it.copy(phase = checkNotNull(phase)) }
+        } finally {
+            // Cancelled, failed or refused: no APK left behind.
+            if (phase !is UpdatePhase.Ready) file.delete()
+        }
+    }
+
+    /**
+     * The APK is the app and the version its release says (S6): a release that lies (a « v99 » with
+     * an older APK) would otherwise be offered forever over the real ones; it is set aside for good.
+     * Then its signature against the installed app's.
+     */
+    private suspend fun checked(
+        release: Release,
+        file: File,
+    ): UpdatePhase {
+        val identity = gate.archiveIdentity(file)
+        if (identity == null ||
+            identity.packageName != gate.packageName ||
+            identity.versionCode != release.version.versionCode.toLong()
+        ) {
+            FailureLog.warn("Update: ${release.apk.name} is $identity, not ${release.version} of ${gate.packageName}")
+            preferences.rejectUpdate(release.version.name)
+            return UpdatePhase.Failed(release, UpdateFailure.Inconsistent)
+        }
+        return if (SignatureCheck.differs(gate.installedSigners(), gate.archiveSigners(file))) {
+            UpdatePhase.SignatureMismatch(release)
+        } else {
+            UpdatePhase.Ready(release)
+        }
+    }
+
+    /** APKs of earlier runs: installed by now, or given up (S6). */
+    private suspend fun purgeDownloads() {
+        withContext(Dispatchers.IO) { downloads.listFiles()?.forEach { it.delete() } }
     }
 
     /** « Installer maintenant »: Android shows its confirmation; on success the app restarts. */
@@ -218,17 +275,30 @@ class UpdateRepository(
         if (installing?.isActive == true) return
         installing =
             scope.launch {
-                val result = gate.install(File(downloads, release.apk.name))
-                // Started: Android asks the user, then restarts the app; cancelled: still ready.
-                if (result is InstallResult.Failed) {
-                    FailureLog.warn("Update: Android refused ${release.apk.name}: ${result.message}")
-                    local.update {
-                        it.copy(
-                            phase = UpdatePhase.Failed(release, UpdateFailure.Install(result.message)),
-                        )
+                val result =
+                    try {
+                        gate.install(File(downloads, release.apk.name)) { finished -> finished(release, finished) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (
+                        @Suppress("TooGenericExceptionCaught") error: RuntimeException,
+                    ) {
+                        // Whatever Android throws, said rather than a crash (S6).
+                        InstallResult.Failed(error.message)
                     }
-                }
+                // Started: Android asks the user, then restarts the app; cancelled: still ready.
+                finished(release, result)
             }
+    }
+
+    /** What Android said, at once or after its confirmation (S6). */
+    private fun finished(
+        release: Release,
+        result: InstallResult,
+    ) {
+        if (result !is InstallResult.Failed) return
+        FailureLog.warn("Update: Android refused ${release.apk.name}: ${result.message}")
+        local.update { it.copy(phase = UpdatePhase.Failed(release, UpdateFailure.Install(result.message))) }
     }
 
     /** « Plus tard », or leaving the screen: the next offer is for the next check. */

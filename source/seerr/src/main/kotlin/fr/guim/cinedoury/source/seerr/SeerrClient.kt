@@ -44,10 +44,15 @@ class SeerrConnector(
     ): MediaRequests = SeerrClient(address, apiKey, mediaUserId, http)
 
     companion object {
-        /** A request server on the local network answers fast; the search waits at most 10 s. */
+        /**
+         * A request server on the local network answers fast; the search waits at most 10 s. No
+         * redirection (S5): OkHttp would follow it with the `X-Api-Key` header, to any host.
+         */
         fun defaultClient(): OkHttpClient =
             OkHttpClient
                 .Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(CONNECT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(READ_SECONDS, TimeUnit.SECONDS)
                 .build()

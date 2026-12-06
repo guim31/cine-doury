@@ -22,6 +22,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Each migration from the exported schemas (`core/data/schemas/`): a database created as the
@@ -173,4 +174,24 @@ class CineDatabaseMigrationTest {
             }
         assertEquals(5, latest, "export the schema of the new version (CineDatabase.version)")
     }
+
+    @Test
+    fun `a database of a later version (rollback release) is made anew instead of failing at start`() =
+        runTest {
+            create("downgrade.db", 5).use { later ->
+                later.execSQL(
+                    "INSERT INTO servers (id, name, version, local_address, remote_address, added_at) " +
+                        "VALUES ('home', 'Maison', '12.3.0', 'http://192.0.2.10:8096', NULL, 1)",
+                )
+                // As a later release would leave it: a version this code does not know.
+                later.version = 99
+            }
+            val database = CineDatabase.open(context, "downgrade.db")
+            try {
+                assertEquals(null, database.servers().get("home"))
+                assertTrue(database.openHelper.readableDatabase.version < 99)
+            } finally {
+                database.close()
+            }
+        }
 }

@@ -29,9 +29,12 @@ fun versionCodeOf(version: String): Int {
  *
  * - The debug key, fixed and versioned (`app/tv/debug.keystore`): every debug APK, from the CI or from
  *   any machine, installs over the previous one. A debug key is not a secret (README.md).
- * - The release key, read from the environment the release workflow makes from the secrets of the
- *   repository (`SPEC.md` § 4.18), never in the repository. Without it (a pull request, a fork, a
+ * - The release key, read from the environment (`RELEASE_KEYSTORE_FILE`…), never in the repository: a
+ *   machine of the maintainer may sign a release APK with it. Without it (a pull request, a fork, a
  *   machine), the release APK falls back on the debug key.
+ * - `CINE_DOURY_UNSIGNED=true`: the release APK is left unsigned. The release workflow builds so,
+ *   without any secret, and signs the APK in a job of its own, which runs no Gradle (S2, `SPEC.md`
+ *   § 4.34): the code built never sees the release key.
  */
 fun ApplicationExtension.versionAndSigning(project: Project) {
     val version = project.releaseVersion()
@@ -65,7 +68,9 @@ fun ApplicationExtension.versionAndSigning(project: Project) {
             // The release key when the release workflow has it. Without it (the CI of a pull request, a
             // machine), the versioned debug key, so that the optimised APK installs over the debug APK on
             // the emulators of the CI; such an APK is never published.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val unsigned = project.providers.environmentVariable("CINE_DOURY_UNSIGNED").orNull == "true"
+            signingConfig =
+                if (unsigned) null else signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }

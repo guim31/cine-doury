@@ -4,6 +4,9 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import fr.guim.cinedoury.core.data.db.CineDatabase
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
+import fr.guim.cinedoury.core.data.prefs.preferencesStore
+import fr.guim.cinedoury.core.data.security.PinCheck
+import fr.guim.cinedoury.core.data.security.PinThrottle
 import fr.guim.cinedoury.core.data.security.TokenCipher
 import fr.guim.cinedoury.core.data.server.AddressResolver
 import fr.guim.cinedoury.core.model.ImageRef
@@ -27,6 +30,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.InvalidAlgorithmParameterException
+import java.security.ProviderException
+import java.time.Instant
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -80,6 +85,8 @@ class SessionManagerTest {
     /** One DataStore per file and process: every manager of a test shares it, as restarts would. */
     private val preferences = AppPreferences(PreferenceDataStoreFactory.create(scope = scope) { preferencesFile })
 
+    private var now = Instant.parse("2026-12-06T20:00:00Z")
+
     private fun manager(cipher: TokenCipher = ReversingCipher()): SessionManager =
         SessionManager(
             connector = source,
@@ -87,6 +94,7 @@ class SessionManagerTest {
             profiles = ProfileRepository(database.profiles(), cipher),
             preferences = preferences,
             resolver = AddressResolver(source),
+            clock = { now },
         )
 
     private val sessions by lazy { manager() }
@@ -194,8 +202,8 @@ class SessionManagerTest {
             val locked = manager()
             val target = assertIs<StartupTarget.Pin>(locked.start())
             assertNull(locked.active.value)
-            assertFalse(locked.checkPin(target.profile, "0000"))
-            assertTrue(locked.checkPin(target.profile, "2580"))
+            assertEquals(PinCheck.Wrong(null), locked.checkPin(target.profile, "0000"))
+            assertEquals(PinCheck.Right, locked.checkPin(target.profile, "2580"))
             assertTrue(locked.open(target.profile))
         }
 
@@ -372,4 +380,133 @@ class SessionManagerTest {
             1,
             1,
         )
+
+    // S4: wrong PINs, the wait that follows, and what only an administrator or a PIN may do.
+
+    @Test
+    fun `after five wrong PINs a growing wait, kept across restarts`() =
+        runTest {
+            sessions.addServer(address)
+            val admin = sessions.signIn(Credentials.Password("admin", "secret"))
+            sessions.setPin(admin, "2580")
+            val profile = sessions.profiles().first().single { it.user.name == "admin" }
+            repeat(PinThrottle.FREE_ATTEMPTS - 1) {
+                assertEquals(PinCheck.Wrong(null), sessions.checkPin(profile, "0000"))
+            }
+            val first = assertIs<PinCheck.Wrong>(sessions.checkPin(profile, "0000"))
+            assertEquals(now.plusSeconds(30), first.lockedUntil)
+            // The right PIN is not even checked while the wait lasts, even after a restart.
+            val restarted = manager()
+            assertEquals(PinCheck.Locked(now.plusSeconds(30)), restarted.checkPin(profile, "2580"))
+            assertEquals(now.plusSeconds(30), restarted.pinLockedUntil(profile))
+            now = now.plusSeconds(31)
+            assertNull(restarted.pinLockedUntil(profile))
+            // One more wrong PIN: twice as long.
+            val second = assertIs<PinCheck.Wrong>(restarted.checkPin(profile, "1111"))
+            assertEquals(now.plusSeconds(60), second.lockedUntil)
+            now = now.plusSeconds(61)
+            // The right PIN starts over.
+            assertEquals(PinCheck.Right, restarted.checkPin(profile, "2580"))
+            assertEquals(PinCheck.Wrong(null), restarted.checkPin(profile, "0000"))
+        }
+
+    @Test
+    fun `the wait grows to an hour, and a clock set back never locks for longer`() =
+        runTest {
+            assertEquals(kotlin.time.Duration.ZERO, PinThrottle.waitAfter(4))
+            assertEquals(30, PinThrottle.waitAfter(5).inWholeSeconds)
+            assertEquals(120, PinThrottle.waitAfter(7).inWholeSeconds)
+            assertEquals(PinThrottle.LONGEST_WAIT, PinThrottle.waitAfter(50))
+            val farAway = now.plusSeconds(10 * PinThrottle.LONGEST_WAIT.inWholeSeconds)
+            assertEquals(
+                now.plusSeconds(PinThrottle.LONGEST_WAIT.inWholeSeconds),
+                PinThrottle.lockedUntil(farAway, now),
+            )
+        }
+
+    @Test
+    fun `only an administrator forgets the server`() =
+        runTest {
+            sessions.addServer(address)
+            sessions.signIn(Credentials.Password("admin", "secret"))
+            sessions.signIn(Credentials.Password("enfant", ""))
+            assertFailsWith<SourceException.Forbidden> { sessions.forgetServer() }
+            assertTrue(source.revokedTokens.isEmpty())
+            assertEquals(2, database.profiles().all("home").size)
+        }
+
+    @Test
+    fun `a profile with a PIN types it again before deleting files`() =
+        runTest {
+            sessions.addServer(address)
+            val admin = sessions.signIn(Credentials.Password("admin", "secret"))
+            assertTrue(sessions.mayDelete())
+            sessions.setPin(admin, "2580")
+            assertTrue(sessions.deletionNeedsPin())
+            assertFalse(sessions.mayDelete())
+            assertEquals(PinCheck.Wrong(null), sessions.confirmPin("0000"))
+            assertFalse(sessions.mayDelete())
+            assertEquals(PinCheck.Right, sessions.confirmPin("2580"))
+            assertTrue(sessions.mayDelete())
+            now = now.plusSeconds(SessionManager.DELETION_WINDOW_SECONDS + 1)
+            assertFalse(sessions.mayDelete())
+        }
+
+    // S7: a start that never crashes.
+
+    @Test
+    fun `a token the Keystore cannot read any more signs that profile out, the app goes on`() =
+        runTest {
+            sessions.addServer(address)
+            sessions.signIn(Credentials.Password("admin", "secret"))
+            sessions.setStartupMode(StartupMode.LastProfile)
+            val broken =
+                object : TokenCipher {
+                    override fun encrypt(token: String) = token
+
+                    override fun decrypt(encrypted: String): String = throw ProviderException(
+                        "Keystore operation failed",
+                    )
+                }
+            val restarted = manager(broken)
+            assertEquals(StartupTarget.Profiles, restarted.start())
+            assertFalse(
+                restarted
+                    .profiles()
+                    .first()
+                    .single { it.user.name == "admin" }
+                    .isSignedIn,
+            )
+        }
+
+    @Test
+    fun `an unexpected failure at start is a screen, never a crash`() =
+        runTest {
+            sessions.addServer(address)
+            val failing =
+                SessionManager(
+                    connector = InMemorySource(server = home, serverAt = { throw IllegalStateException("disk") }),
+                    servers = ServerRepository(database.servers()),
+                    profiles = ProfileRepository(database.profiles(), ReversingCipher()),
+                    preferences = preferences,
+                    resolver =
+                        AddressResolver(
+                            InMemorySource(server = home, serverAt = { throw IllegalStateException("disk") }),
+                        ),
+                )
+            val target = assertIs<StartupTarget.Failed>(failing.start())
+            assertIs<SourceException.Unexpected>(target.error)
+            assertNull(failing.connection.value)
+        }
+
+    @Test
+    fun `a settings file cut short starts over`() =
+        runTest {
+            val file =
+                File(createTempDirectory().toFile(), "broken.preferences_pb").apply {
+                    writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+                }
+            val store = preferencesStore(scope) { file }
+            assertNull(AppPreferences(store).lastServerId())
+        }
 }

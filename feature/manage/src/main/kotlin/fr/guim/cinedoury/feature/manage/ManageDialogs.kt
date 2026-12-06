@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -47,7 +50,7 @@ object ManagePreview {
  * The confirmation of a deletion (`UI.md` § 8, « Action destructrice »): a `surface-2` box with the
  * title, the files and their size (and the episodes of a season or a series), « Supprimer » in
  * `danger` and the focus on « Annuler ». A whole series asks a second time; nothing is deleted
- * before the last « Supprimer ».
+ * before the last « Supprimer ». A profile with a PIN then types it ([DeletionPinDialog], S4).
  */
 @Composable
 fun DeleteDialog(
@@ -57,6 +60,24 @@ fun DeleteDialog(
     modifier: Modifier = Modifier,
 ) {
     val preview = deletion.preview
+    val pin = LocalDeletionPin.current
+    var askPin by remember(preview) { mutableStateOf(false) }
+    if (askPin && pin != null) {
+        DeletionPinDialog(
+            pin = pin,
+            onConfirmed = {
+                askPin = false
+                onConfirm()
+            },
+            onCancel = {
+                askPin = false
+                onCancel()
+            },
+            modifier = modifier,
+        )
+        return
+    }
+    val last = !preview.needsSecondConfirmation || deletion.second
     val item = preview.item
     val cancel = remember(deletion.second) { FocusRequester() }
     val title: String
@@ -86,7 +107,13 @@ fun DeleteDialog(
         message = message,
         confirmLabel = confirm,
         cancelLabel = stringResource(R.string.delete_cancel),
-        onConfirm = { if (!deletion.running) onConfirm() },
+        onConfirm = {
+            when {
+                deletion.running -> Unit
+                last && pin?.required() == true -> askPin = true
+                else -> onConfirm()
+            }
+        },
         onCancel = onCancel,
         cancelFocusRequester = cancel,
         cancelFocus = rememberCineFocus(ManagePreview.DELETE_CANCEL),

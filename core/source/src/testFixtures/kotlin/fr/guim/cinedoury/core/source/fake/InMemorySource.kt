@@ -134,7 +134,11 @@ class InMemorySource(
         if (address in unreachable) throw SourceException.Unreachable()
     }
 
+    /** Every address asked for its server info, in order, answered or not (S1). */
+    val serverInfoCalls = mutableListOf<ServerAddress>()
+
     override suspend fun serverInfo(address: ServerAddress): ServerInfo {
+        serverInfoCalls += address
         check(address)
         return serverAt(address)
     }

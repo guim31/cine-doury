@@ -59,8 +59,20 @@ class UpdateRepositoryTest {
 
             override fun archiveSigners(apk: File) = setOf(apkKey)
 
-            override suspend fun install(apk: File): InstallResult {
+            override val packageName = "fr.guim.cinedoury"
+            var identity: ArchiveIdentity? = ArchiveIdentity("fr.guim.cinedoury", 1_020_000)
+            var installFailure: Exception? = null
+            var finished: ((InstallResult) -> Unit)? = null
+
+            override fun archiveIdentity(apk: File) = identity
+
+            override suspend fun install(
+                apk: File,
+                onFinished: (InstallResult) -> Unit,
+            ): InstallResult {
+                installFailure?.let { throw it }
                 installed += apk
+                finished = onFinished
                 started.complete(apk)
                 return InstallResult.Started
             }
@@ -229,4 +241,140 @@ class UpdateRepositoryTest {
             assertEquals(UpdatePhase.Development, updates.state.value.phase)
             assertEquals(0, server.requestCount)
         }
+
+    // S6.
+
+    @Test
+    fun `an APK that is not the version its release says is set aside for good`() =
+        scope.runTest {
+            gate.identity = ArchiveIdentity("fr.guim.cinedoury", 9_900_000)
+            val updates = repository()
+            updates.checkAtStart()
+            updates.install()
+            assertEquals(UpdateFailure.Inconsistent, (updates.afterInstall() as UpdatePhase.Failed).error)
+            assertTrue(gate.installed.isEmpty())
+            assertEquals(
+                setOf("1.2.0"),
+                preferences.updates.first { it.rejectedVersions.isNotEmpty() }.rejectedVersions,
+            )
+            // Never offered again: the next check finds nothing.
+            val again = repository()
+            again.check()
+            assertEquals(UpdatePhase.UpToDate, again.state.first { it.phase == UpdatePhase.UpToDate }.phase)
+        }
+
+    @Test
+    fun `an APK of another app is never installed`() =
+        scope.runTest {
+            gate.identity = ArchiveIdentity("com.example.other", 1_020_000)
+            val updates = repository()
+            updates.checkAtStart()
+            updates.install()
+            assertEquals(UpdateFailure.Inconsistent, (updates.afterInstall() as UpdatePhase.Failed).error)
+            assertTrue(gate.installed.isEmpty())
+        }
+
+    @Test
+    fun `a failure of Android while installing is said, not a crash`() =
+        scope.runTest {
+            gate.installFailure = IllegalStateException("No space left on device")
+            val updates = repository()
+            updates.checkAtStart()
+            updates.install()
+            assertIs<UpdatePhase.Ready>(updates.afterInstall())
+            updates.confirm()
+            val failed = updates.state.first { it.phase is UpdatePhase.Failed }.phase as UpdatePhase.Failed
+            assertEquals(UpdateFailure.Install("No space left on device"), failed.error)
+        }
+
+    @Test
+    fun `what Android says after its confirmation is shown`() =
+        scope.runTest {
+            val updates = repository()
+            updates.checkAtStart()
+            updates.install()
+            assertIs<UpdatePhase.Ready>(updates.afterInstall())
+            updates.confirm()
+            gate.started.await()
+            checkNotNull(gate.finished)(InstallResult.Failed("INSTALL_FAILED_VERSION_DOWNGRADE"))
+            val failed = updates.state.value.phase as UpdatePhase.Failed
+            assertEquals(UpdateFailure.Install("INSTALL_FAILED_VERSION_DOWNGRADE"), failed.error)
+        }
+
+    @Test
+    fun `later stops the download, and leaves no file`() =
+        scope.runTest {
+            val gateOpen = CompletableDeferred<Unit>()
+            val downloads = folder.newFolder()
+            val slow =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        when (request.url.encodedPath) {
+                            "/repos/guim31/cine-doury/releases" -> {
+                                MockResponse.Builder().body(releases()).build()
+                            }
+
+                            else -> {
+                                gateOpen.complete(Unit)
+                                // A body that takes its time: the download is under way when « Plus tard » comes.
+                                MockResponse
+                                    .Builder()
+                                    .body(Buffer().write(ByteArray(BIG)))
+                                    .throttleBody(BIG / 64L, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                                    .build()
+                            }
+                        }
+                }
+            server.dispatcher = slow
+            val updates =
+                UpdateRepository(
+                    client = ReleaseClient(api = server.url("/").toString()),
+                    preferences = preferences,
+                    gate = gate,
+                    versionName = "1.1.0",
+                    downloads = downloads,
+                    scope = scope.backgroundScope,
+                    clock = Clock.fixed(now, ZoneOffset.UTC),
+                )
+            updates.checkAtStart()
+            updates.install()
+            gateOpen.await()
+            updates.state.first { it.phase is UpdatePhase.Downloading }
+            updates.dismiss()
+            assertEquals(UpdatePhase.Idle, updates.state.value.phase)
+            // The download ends at once, removes its file, and never says « Téléchargement » again.
+            // Real time (runTest's delay is virtual): the download stops on a thread of OkHttp.
+            val deadline = System.currentTimeMillis() + WAIT_MILLIS
+            while (downloads.listFiles().orEmpty().isNotEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(POLL_MILLIS)
+            }
+            Thread.sleep(SETTLE_MILLIS)
+            assertEquals(UpdatePhase.Idle, updates.state.value.phase)
+            assertTrue(downloads.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun `the APKs of an earlier run are purged at start`() =
+        scope.runTest {
+            val downloads = folder.newFolder()
+            downloads.resolve("cine-doury-1.1.0.apk").writeText("installed already")
+            preferences.setLastUpdateCheck(now)
+            UpdateRepository(
+                client = ReleaseClient(api = server.url("/").toString()),
+                preferences = preferences,
+                gate = gate,
+                versionName = "1.1.0",
+                downloads = downloads,
+                scope = scope.backgroundScope,
+                clock = Clock.fixed(now, ZoneOffset.UTC),
+            ).checkAtStart()
+            assertTrue(downloads.listFiles().orEmpty().isEmpty())
+        }
+
+    private companion object {
+        const val BIG = 4 * 1024 * 1024
+        const val WAIT_MILLIS = 5_000L
+        const val POLL_MILLIS = 20L
+        const val SETTLE_MILLIS = 300L
+    }
 }

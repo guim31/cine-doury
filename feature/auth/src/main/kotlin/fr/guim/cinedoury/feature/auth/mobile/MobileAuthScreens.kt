@@ -55,7 +55,6 @@ import fr.guim.cinedoury.feature.auth.PasswordArgs
 import fr.guim.cinedoury.feature.auth.PasswordState
 import fr.guim.cinedoury.feature.auth.PasswordViewModel
 import fr.guim.cinedoury.feature.auth.PinArgs
-import fr.guim.cinedoury.feature.auth.PinMessage
 import fr.guim.cinedoury.feature.auth.PinPurpose
 import fr.guim.cinedoury.feature.auth.PinState
 import fr.guim.cinedoury.feature.auth.PinViewModel
@@ -68,6 +67,7 @@ import fr.guim.cinedoury.feature.auth.R
 import fr.guim.cinedoury.feature.auth.ServerSearchState
 import fr.guim.cinedoury.feature.auth.ServerSearchViewModel
 import fr.guim.cinedoury.feature.auth.SignInEvent
+import fr.guim.cinedoury.feature.auth.messageText
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import fr.guim.cinedoury.core.ui.R as UiR
@@ -263,7 +263,12 @@ fun MobileAddressScreen(
                         R.string.address_placeholder
                     },
                 ),
-            error = stringResource(R.string.address_invalid).takeIf { state.invalid },
+            error =
+                when {
+                    state.insecure -> stringResource(R.string.address_remote_insecure)
+                    state.invalid -> stringResource(R.string.address_invalid)
+                    else -> null
+                },
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Go,
             onAction = onSubmit,
@@ -658,12 +663,7 @@ fun MobilePinScreen(
             state.confirming -> R.string.pin_confirm_title
             else -> R.string.pin_create_title
         }
-    val message =
-        when (state.message) {
-            PinMessage.Wrong -> stringResource(R.string.pin_wrong)
-            PinMessage.Mismatch -> stringResource(R.string.pin_mismatch)
-            null -> state.profile.user.name
-        }
+    val message = state.messageText() ?: state.profile.user.name
     MobileFormScreen(
         brand = stringResource(UiR.string.brand_name),
         title = stringResource(title),

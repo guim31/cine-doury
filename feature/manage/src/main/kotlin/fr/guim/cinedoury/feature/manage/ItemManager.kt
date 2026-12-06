@@ -109,8 +109,12 @@ class ItemManager(
 
     suspend fun deletionPreview(item: MediaItem): DeletionPreview = source.deletionPreview(item)
 
-    /** Deletes the item of [preview], files included; the app forgets it at once. */
+    /**
+     * Deletes the item of [preview], files included; the app forgets it at once. A profile with a PIN
+     * must have typed it a moment ago ([DeletionPinDialog], S4): otherwise nothing is deleted.
+     */
     suspend fun delete(preview: DeletionPreview) {
+        if (!sessions.mayDelete()) throw SourceException.Forbidden()
         source.delete(preview.item.id)
         val serverId =
             sessions.active.value

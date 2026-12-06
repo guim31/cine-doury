@@ -185,6 +185,30 @@ class MobileRemoteAddressTest {
     }
 
     @Test
+    fun `a cleartext remote address is refused, and nothing is kept`() {
+        startAway()
+        tap(MobileAuthTags.REMOTE_ADDRESS)
+        waitFor(hasTestTag(MobileAuthTags.ADDRESS))
+        compose.onNodeWithTag(MobileAuthTags.ADDRESS).performTextInput("http://example.com")
+        tap(MobileAuthTags.ADDRESS_SUBMIT)
+        waitFor(hasText("doit commencer par https://", substring = true))
+        assertNull(sessions.unreachable.value?.remoteAddress)
+        assertTrue(source.serverInfoCalls.none { it.url.startsWith("http://example.com") })
+    }
+
+    @Test
+    fun `a remote address typed without a scheme is taken in https`() {
+        startAway()
+        tap(MobileAuthTags.REMOTE_ADDRESS)
+        waitFor(hasTestTag(MobileAuthTags.ADDRESS))
+        compose.onNodeWithTag(MobileAuthTags.ADDRESS).performTextInput("example.com")
+        tap(MobileAuthTags.ADDRESS_SUBMIT)
+        tap(MobileAuthTags.profile("admin"))
+        waitFor(hasTestTag(MobileHomeTags.SCREEN))
+        assertEquals(remote, sessions.connection.value?.address)
+    }
+
+    @Test
     fun `with a remote address already saved and neither answering, the screen says so and offers to change it`() {
         runBlocking { sessions.setAddresses(MobileSamples.local, remote) }
         source.unreachable += remote

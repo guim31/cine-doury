@@ -25,6 +25,24 @@ Lecteur (les deux applis, sauf mention) :
   met en pause ; laissé en arrière-plan plus de 3 minutes, le lecteur se libère et reprend où il était.
 - **L'écran peut se mettre en veille** sur « Vous êtes toujours là ? », sur une erreur ou après 5 minutes
   de pause.
+Relecture de sécurité de la 1.0.6 (les deux applis, sauf mention) :
+
+- **Téléphone hors de la maison** : sur un Wi-Fi inconnu, le téléphone n'envoie plus jamais sa
+  connexion en clair à « l'adresse locale » ; dès que le serveur a une adresse à distance en https, il
+  passe toujours par elle, même à la maison. « Adresse locale seulement » (onglet Profil) rend
+  l'ancienne adresse, pour une maison dont le routeur ne sert pas l'adresse publique. Une adresse à
+  distance en http:// est refusée.
+- **Code d'un profil** : après 5 codes faux, une attente qui grandit (30 s, puis 1 min, 2 min…), même
+  après avoir relancé l'appli. Un profil qui a un code le saisit aussi avant de supprimer des fichiers.
+- **Réservé aux administrateurs du serveur** : « Oublier ce serveur » et les réglages de Seerr. La clé
+  de Seerr n'est jamais envoyée à une autre adresse.
+- **Mise à jour depuis l'appli** : un fichier publié qui n'est pas la version annoncée est refusé et
+  cette version n'est plus proposée ; « Plus tard » arrête vraiment le téléchargement ; un échec
+  d'installation s'affiche au lieu de fermer l'appli.
+- **Démarrage** : un code ou des réglages illisibles sur l'appareil ne font plus fermer l'appli à chaque
+  lancement (au pire, un profil à reconnecter, ou l'écran d'erreur avec « Réessayer ») ; un retour à
+  une version précédente ne plante plus.
+- Publication (pour le mainteneur) : la clé de signature n'est plus jamais donnée au code construit.
 
 ## 1.0.6 — 07/11/2026
 

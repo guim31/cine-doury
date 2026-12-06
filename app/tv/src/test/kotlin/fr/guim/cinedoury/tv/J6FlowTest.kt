@@ -1,5 +1,6 @@
 package fr.guim.cinedoury.tv
 
+import android.os.Looper
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,6 +31,7 @@ import fr.guim.cinedoury.feature.details.detailsModule
 import fr.guim.cinedoury.feature.details.panelLine
 import fr.guim.cinedoury.feature.home.homeModule
 import fr.guim.cinedoury.feature.library.libraryModule
+import fr.guim.cinedoury.feature.manage.DeletionPinTags
 import fr.guim.cinedoury.feature.manage.ManagePreview
 import fr.guim.cinedoury.feature.manage.manageModule
 import fr.guim.cinedoury.feature.player.playerModule
@@ -49,6 +51,7 @@ import org.koin.dsl.module
 import org.koin.java.KoinJavaComponent.getKoin
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -181,6 +184,48 @@ class J6FlowTest {
         waitGone(hasTestTag(DetailsPreview.PLAY))
         assertEquals(Route.Home, navigator.current.route)
         assertEquals(listOf("delete ${film.id.value}"), source.manage.log.filter { it.startsWith("delete") })
+    }
+
+    @Test
+    fun `a profile with a PIN types it before the files are deleted`() {
+        val sessions = getKoin().get<SessionManager>()
+        runBlocking { sessions.setPin(checkNotNull(sessions.active.value).profile, "2580") }
+        val navigator = Navigator(Route.Home).apply { push(Route.Details(film)) }
+        compose.setTvContent {
+            CineTheme(ThemeVariant.Dark) {
+                CineApp(ThemeVariant.Dark, onToggleVariant = {}, showCatalog = false, navigator = navigator)
+            }
+        }
+        waitFor(hasTestTag(DetailsPreview.TRACKS))
+        press(Key.DirectionRight, times = 6)
+        focusable(DetailsPreview.MORE).assertIsFocused()
+        press(Key.DirectionCenter)
+        waitFor(hasText("Gestion"))
+        press(Key.DirectionDown, times = 7)
+        press(Key.DirectionCenter)
+        waitFor(hasTestTag(ManagePreview.DIALOG))
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        // S4: the PIN of the profile, the focus on its pad; a wrong one deletes nothing.
+        waitFor(hasTestTag(DeletionPinTags.DIALOG))
+        focusable(DeletionPinTags.key('5')).assertIsFocused()
+        press(Key.Zero, times = 4)
+        compose.waitUntil(TIMEOUT) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.onAllNodes(hasText("Code incorrect. Rien n'a été supprimé.")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(source.manage.deleted.isEmpty())
+        press(Key.Two)
+        press(Key.Five)
+        press(Key.Eight)
+        press(Key.Zero)
+        // The PIN goes through DataStore, which resumes on the main looper (CLAUDE.md, « Pièges »).
+        compose.waitUntil(TIMEOUT) {
+            shadowOf(Looper.getMainLooper()).idle()
+            film.id in source.manage.deleted
+        }
+        waitGone(hasTestTag(DetailsPreview.PLAY))
+        assertEquals(Route.Home, navigator.current.route)
     }
 
     private companion object {

@@ -17,9 +17,15 @@ import kotlin.time.Duration.Companion.seconds
  * a short timeout, then the remote one. An address counts only if the server that answers there is
  * the saved one (same id): on another network, the same local address may lead elsewhere. The
  * setting « Basculement automatique » (`SPEC.md` § 4.17) may keep to one of them.
+ *
+ * A [roaming] device (the phone, S1, `SPEC.md` § 4.34) joins any network: the id that answers at a
+ * cleartext local address is public and proves nothing, and the token would follow in clear. In
+ * « Automatique », as soon as the server has an `https://` address, it uses only those; a cleartext
+ * address stays for « Réseau local seulement », or when the server has nothing else.
  */
 class AddressResolver(
     private val connector: SourceConnector,
+    val roaming: Boolean = false,
     private val localTimeout: Duration = 3.seconds,
     private val remoteTimeout: Duration = 10.seconds,
 ) {
@@ -32,12 +38,19 @@ class AddressResolver(
         val remote = server.remoteAddress?.let { Triple(it, ConnectionMode.Remote, remoteTimeout) }
         val candidates =
             when (mode) {
-                NetworkMode.Automatic -> listOfNotNull(local, remote)
+                NetworkMode.Automatic -> {
+                    val both = listOfNotNull(local, remote)
+                    if (roaming) secureWhenAny(both) else both
+                }
 
-                NetworkMode.LocalOnly -> listOf(local)
+                NetworkMode.LocalOnly -> {
+                    listOf(local)
+                }
 
                 // Without a remote address, the local one rather than nothing.
-                NetworkMode.RemoteOnly -> listOf(remote ?: local)
+                NetworkMode.RemoteOnly -> {
+                    listOf(remote ?: local)
+                }
             }
         val failures = mutableListOf<SourceException>()
         for ((address, mode, timeout) in candidates) {
@@ -48,6 +61,10 @@ class AddressResolver(
         }
         throw failures.maxBy { it.weight() }
     }
+
+    /** The `https://` addresses alone when there are some: a cleartext one is tried only for want of them. */
+    private fun <T> secureWhenAny(candidates: List<Triple<ServerAddress, ConnectionMode, T>>) =
+        candidates.filter { it.first.isSecure }.ifEmpty { candidates }
 
     /** Null when [server] answers at [address], or why it does not. */
     private suspend fun probe(

@@ -185,13 +185,20 @@ private fun Screen(
         }
 
         is Route.Unreachable -> {
+            val server = route.server
             MobileUnreachableScreen(
-                serverName = route.server.name,
+                serverName = server?.name ?: stringResource(UiR.string.brand_name),
                 error = route.error,
                 onRetry = { navigator.replaceAll(Route.Startup) },
                 onChangeServer = { navigator.replaceAll(Route.ServerSearch) },
-                hasRemote = route.server.remoteAddress != null,
-                onRemoteAddress = { navigator.push(Route.Address(AddressMode.EditRemote, restart = true)) },
+                hasRemote = server?.remoteAddress != null,
+                // A start failed on the device (S7): no address to change.
+                onRemoteAddress =
+                    if (server == null) {
+                        null
+                    } else {
+                        { navigator.push(Route.Address(AddressMode.EditRemote, restart = true)) }
+                    },
             )
         }
 
@@ -406,6 +413,7 @@ private fun StartupTarget.toRoute(): Route =
     when (this) {
         StartupTarget.NoServer -> Route.Welcome
         is StartupTarget.Unreachable -> Route.Unreachable(server, error)
+        is StartupTarget.Failed -> Route.Unreachable(null, error)
         StartupTarget.Profiles -> Route.Profiles
         is StartupTarget.Pin -> Route.Pin(profile, PinPurpose.Unlock)
         StartupTarget.Home -> Route.Home

@@ -3,8 +3,10 @@ package fr.guim.cinedoury.core.data.security
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import fr.guim.cinedoury.core.source.FailureLog
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -64,6 +66,13 @@ class KeystoreTokenCipher(
             null
         } catch (error: IllegalArgumentException) {
             FailureLog.warn("Token cipher: not a sealed token", error)
+            null
+        } catch (error: ProviderException) {
+            // The Keystore itself failed (key invalidated, hardware): the profile signs in again (S7).
+            FailureLog.warn("Token cipher: Keystore failure", error)
+            null
+        } catch (error: IOException) {
+            FailureLog.warn("Token cipher: Keystore unreadable", error)
             null
         }
 

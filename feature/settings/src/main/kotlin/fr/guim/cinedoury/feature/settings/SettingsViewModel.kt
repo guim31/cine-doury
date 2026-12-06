@@ -316,6 +316,14 @@ class SettingsViewModel(
         viewModelScope.launch { preferences.setNetworkMode(mode) }
     }
 
+    /** The phone (S1): the choice of address applies at once, on the network of the moment. */
+    fun setNetworkModeNow(mode: NetworkMode) {
+        viewModelScope.launch {
+            preferences.setNetworkMode(mode)
+            sessions.followNetwork()
+        }
+    }
+
     fun setDeviceName(name: String?) {
         viewModelScope.launch { preferences.setDeviceName(name) }
     }
@@ -377,9 +385,21 @@ class SettingsViewModel(
     }
 
     override fun forgetServer() {
+        // An administrator of the server only (S4); SessionManager refuses the others anyway.
+        if (state.value.session
+                ?.profile
+                ?.user
+                ?.isAdministrator != true
+        ) {
+            return
+        }
         viewModelScope.launch {
-            sessions.forgetServer()
-            events.send(SettingsEvent.ServerForgotten)
+            try {
+                sessions.forgetServer()
+                events.send(SettingsEvent.ServerForgotten)
+            } catch (_: SourceException.Forbidden) {
+                // The profile is not an administrator any more: nothing is forgotten.
+            }
         }
     }
 }

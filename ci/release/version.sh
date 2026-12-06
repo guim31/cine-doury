@@ -44,5 +44,26 @@ if [ "${DRY_RUN:-false}" != "true" ] && [ -n "${INPUT_VERSION:-}" ] && git rev-p
   fi
 fi
 
+# S3: a rollback (or a trial build) never takes code whose database is older than the last release's.
+# Room refuses a database written by a later version: the app would fail at every start, before its
+# update screen. The version of the schema is the highest file exported in core/data/schemas/.
+schema_of() {
+  git ls-tree --name-only "$1" "core/data/schemas/fr.guim.cinedoury.core.data.db.CineDatabase/" \
+    | sed -n 's|.*/\([0-9]*\)\.json$|\1|p' | sort -n | tail -1
+}
+if [ "${DRY_RUN:-false}" != "true" ] && [ -n "${INPUT_SOURCE:-}" ]; then
+  source_commit="$(git rev-parse -q --verify "$INPUT_SOURCE^{commit}" || git rev-parse -q --verify "origin/$INPUT_SOURCE^{commit}" || true)"
+  [ -n "$source_commit" ] || { echo "::error::$INPUT_SOURCE is neither a tag nor a branch of the repository"; exit 1; }
+  last_release="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}$' | head -1 || true)"
+  if [ -n "$last_release" ]; then
+    released="$(schema_of "$last_release")"
+    built="$(schema_of "$source_commit")"
+    if [ "${built:-0}" -lt "${released:-0}" ]; then
+      echo "::error::$INPUT_SOURCE has database version ${built:-0}, below the ${released:-0} of $last_release: installed over it, the app would fail at every start. Build code whose database is at version ${released:-0} or later (revert the faulty change on top of $last_release)."
+      exit 1
+    fi
+  fi
+fi
+
 echo "tag=$tag" >> "${GITHUB_OUTPUT:-/dev/stdout}"
 echo "version=${tag#v}" >> "${GITHUB_OUTPUT:-/dev/stdout}"
