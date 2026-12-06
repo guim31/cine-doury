@@ -42,12 +42,16 @@ class InMemoryPlayback(
     /** When set, a stream is given only once it completes: the server is slow to answer (Y). */
     var gate: CompletableDeferred<Unit>? = null
 
+    /** When set, every request for a stream fails with it, the reports still arrive (L1, L2). */
+    var streamFailure: SourceException? = null
+
     override val streamHeaders: Map<String, String> = mapOf("Authorization" to "MediaBrowser Token=\"test\"")
 
     override suspend fun playbackInfo(request: PlaybackInfoRequest): PlaybackStream {
         requests += request
         gate?.await()
         failure?.let { throw it }
+        streamFailure?.let { throw it }
         val versions =
             sources[request.item] ?: lookup(request.item) ?: throw SourceException.NotFound(request.item.value)
         val source = versions.firstOrNull { it.id == request.sourceId } ?: versions.first()
