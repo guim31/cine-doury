@@ -3,6 +3,8 @@ package fr.guim.cinedoury.tv
 import android.os.Looper
 import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.di.dataModule
+import fr.guim.cinedoury.core.data.home.ProfileKey
+import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.security.TokenCipher
 import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.ItemKind
@@ -134,6 +136,7 @@ class PlayerGenerationTest {
                 home = koin.get(),
                 updates = koin.get(),
                 reportScope = koin.get<PlaybackScope>().scope,
+                pendingStops = koin.get(),
             ).also { it.onScreenStarted() }
         loaded(item)
     }
@@ -301,6 +304,28 @@ class PlayerGenerationTest {
             listOf("src-${episodes[1].id.value}", "src-${episodes[2].id.value}"),
             fake.loads.map { it.stream.source.id },
         )
+    }
+
+    // L3. « Retour » without a network.
+
+    @Test
+    fun aStopWithoutANetworkIsKeptAndThePlaybackResumesFromIt() {
+        play(film)
+        fake.position = 25.minutes
+        source.playback.failure = SourceException.Unreachable()
+        model.close()
+        val stops = getKoin().get<PendingStops>()
+        val sessions = getKoin().get<SessionManager>()
+        val profile = checkNotNull(sessions.active.value).profile.let { ProfileKey(it.serverId, it.user.id.value) }
+        waitUntil("the stop kept") { runBlocking { stops.shown(profile)[film.id]?.position } == 25.minutes }
+        // The film again, the network back: from where the device stopped, and the server learns it.
+        source.playback.failure = null
+        play(film)
+        assertEquals(25.minutes, fake.loads.last().start)
+        waitUntil("the stop delivered") {
+            source.playback.reports.any { (kind, report) -> kind == "stopped" && report.position == 25.minutes }
+        }
+        waitUntil("nothing waiting") { runBlocking { stops.shown(profile) }.isEmpty() }
     }
 
     private fun advance(time: Duration) = shadowOf(Looper.getMainLooper()).idleFor(time.toJavaDuration())

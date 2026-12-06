@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.lifecycleScope
 import fr.guim.cinedoury.core.data.SessionManager
+import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.prefs.AppPreferences
 import fr.guim.cinedoury.core.data.prefs.Appearance
 import fr.guim.cinedoury.core.data.prefs.ThemeChoice
@@ -29,7 +30,8 @@ import org.koin.android.ext.android.inject
 class MainActivity : ComponentActivity() {
     private val preferences: AppPreferences by inject()
     private val sessions: SessionManager by inject()
-    private val network by lazy { NetworkWatcher(this, sessions, lifecycleScope) }
+    private val pending: PendingStops by inject()
+    private val network by lazy { NetworkWatcher(this, sessions, lifecycleScope, pending) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

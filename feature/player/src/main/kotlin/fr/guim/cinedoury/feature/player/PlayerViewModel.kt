@@ -9,6 +9,7 @@ import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.UserDataUpdates
 import fr.guim.cinedoury.core.data.home.HomeRepository
 import fr.guim.cinedoury.core.data.home.ProfileKey
+import fr.guim.cinedoury.core.data.playback.PendingStops
 import fr.guim.cinedoury.core.data.tracks.SeriesTracksRepository
 import fr.guim.cinedoury.core.model.DeviceCapabilities
 import fr.guim.cinedoury.core.model.DirectPlayMode
@@ -79,6 +80,8 @@ import kotlin.time.Duration.Companion.seconds
  * mobile), and the quality goes down and back up with the margin ([QualityGovernor]); null on the TV.
  * @param tracks the tracks chosen for each series (W, `SPEC.md` § 4.32): an episode starts with them,
  * and a choice made here becomes that of the series.
+ * @param pendingStops the last reports that did not reach the server (L3, `SPEC.md` § 4.33): kept on the
+ * device, sent again when a report arrives, and the position a playback resumes from meanwhile.
  *
  * No sound without a screen (Y, `SPEC.md` § 4.32): the player is made and plays only once the screen
  * says it is started ([onScreenStarted]); it pauses when the screen stops, and is released when the
@@ -97,6 +100,7 @@ class PlayerViewModel(
     private val clock: Clock = Clock.systemUTC(),
     private val network: NetworkMonitor? = null,
     private val tracks: SeriesTracksRepository? = null,
+    private val pendingStops: PendingStops? = null,
 ) : ViewModel(),
     PlayerActions {
     private val active: ActiveSession? = sessions.active.value
@@ -209,8 +213,15 @@ class PlayerViewModel(
             val selection = selection(source, request, item)
             // Another episode, a retry or « Retour » meanwhile: this start is no longer wanted (L1).
             if (asked != generation) return@guarded
+            // The position of the device while its last report waits (L3): the server's is older. Not when
+            // the start of an item the server says begun was asked (« Lire depuis le début »).
+            val waiting =
+                profileKey()
+                    ?.let { pendingStops?.shown(it)?.get(item.id) }
+                    ?.takeIf { request.resume || request.item.progress == null }
             val start =
-                at ?: item.userData?.playbackPosition?.takeIf { request.resume && item.progress != null }
+                at ?: waiting?.position?.takeIf { it.isPositive() }
+                    ?: item.userData?.playbackPosition?.takeIf { request.resume && item.progress != null }
                     ?: Duration.ZERO
             local.update {
                 it.copy(
@@ -264,9 +275,25 @@ class PlayerViewModel(
         logDecision(item, stream, fallback = false, state.settings.directPlay == DirectPlayMode.Forced)
         player.load(stream, start, selection?.audioIndex, selection?.subtitleIndex)
         if (!request.trailer) {
-            reporter = PlaybackReporter(source.playback, reportScope) { report() }.also { it.start() }
+            // One left behind (a stream not given, L2) goes before: its queue is closed (L13).
+            reporter?.stop()
+            reporter =
+                PlaybackReporter(source.playback, reportScope, delivered = { stopped -> delivered(source, stopped) }) {
+                    report()
+                }.also { it.start() }
         }
         startTicker()
+    }
+
+    /** A report reached the server: the one kept for the same item is no longer wanted, the others leave (L3). */
+    private suspend fun delivered(
+        source: LibrarySource,
+        stopped: PlaybackReport?,
+    ) {
+        val pending = pendingStops ?: return
+        val profile = profileKey() ?: return
+        stopped?.let { pending.forget(profile, it.item) }
+        pending.deliver(profile, source)
     }
 
     private fun makePlayer(
@@ -1132,7 +1159,12 @@ class PlayerViewModel(
         val position = player?.snapshot()?.position ?: state.position
         val watched =
             PlaybackRules.isWatched(position, state.duration, state.segments, state.settings.watchedThreshold)
-        reporter.stop(report(position = if (watched) state.duration else position))
+        val final = report(position = if (watched) state.duration else position)
+        // Without a network, the device keeps it for later, and shows its own position meanwhile (L3).
+        val shown = PendingStops.Shown(played = watched, position = if (watched) Duration.ZERO else position)
+        val key = profileKey()
+        val keep = pendingStops?.takeIf { !state.trailer && key != null }
+        reporter.stop(final, lost = keep?.let { store -> { store.keep(checkNotNull(key), final, shown) } })
         if (state.trailer) return
         val before = state.item.userData ?: UserData(false, Duration.ZERO, 0, false)
         val data =
@@ -1143,7 +1175,7 @@ class PlayerViewModel(
                 lastPlayed = clock.instant(),
             )
         updates.publish(state.item.id, data)
-        val profile = active?.let { ProfileKey(it.profile.serverId, it.profile.user.id.value) } ?: return
+        val profile = key ?: return
         reportScope.launch { home.updateUserData(profile, state.item.id, data) }
     }
 

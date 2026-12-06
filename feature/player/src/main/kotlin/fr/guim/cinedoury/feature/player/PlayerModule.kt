@@ -23,6 +23,7 @@ val playerModule =
                 reportScope = get<PlaybackScope>().scope,
                 network = getOrNull(),
                 tracks = getOrNull(),
+                pendingStops = getOrNull(),
             )
         }
         viewModel { PlaybackSettingsViewModel(get(), get()) }

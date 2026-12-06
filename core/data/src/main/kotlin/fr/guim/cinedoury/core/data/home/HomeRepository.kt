@@ -5,6 +5,8 @@ import fr.guim.cinedoury.core.data.db.HomeCacheDao
 import fr.guim.cinedoury.core.data.db.HomeRowConfigEntity
 import fr.guim.cinedoury.core.data.db.PreferencesDao
 import fr.guim.cinedoury.core.data.db.RailHiddenEntity
+import fr.guim.cinedoury.core.data.playback.PendingStops
+import fr.guim.cinedoury.core.data.playback.withShown
 import fr.guim.cinedoury.core.model.ItemId
 import fr.guim.cinedoury.core.model.LibraryId
 import fr.guim.cinedoury.core.model.MediaItem
@@ -29,6 +31,7 @@ class HomeRepository(
     private val cache: HomeCacheDao,
     private val preferences: PreferencesDao,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val pending: PendingStops? = null,
 ) {
     /** The rows as the user arranged them; the default home until the first change. */
     fun layout(profile: ProfileKey): Flow<List<HomeRowConfig>> =
@@ -94,6 +97,9 @@ class HomeRepository(
         source: LibrarySource,
         tonight: Boolean = false,
     ): Map<String, List<MediaItem>> {
+        // The last reports that did not reach the server go first (L3): the rows then say where they stand.
+        pending?.deliver(profile, source)
+        val waiting = pending?.shown(profile).orEmpty()
         val libraries =
             coroutineScope {
                 val list = async { source.libraries() }
@@ -120,7 +126,7 @@ class HomeRepository(
                     .map { spec -> async { spec.key to HomeRows.fetch(spec, source, clock) } }
                     .awaitAll()
                     .toMap() + mosaic.await()
-            }
+            }.mapValues { (_, items) -> items.map { it.withShown(waiting) } }
         cache.replaceLibraries(profile.serverId, profile.userId, libraries.toEntities(profile))
         cache.replaceRows(
             profile.serverId,
