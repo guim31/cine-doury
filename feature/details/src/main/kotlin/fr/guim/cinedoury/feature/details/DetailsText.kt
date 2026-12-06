@@ -20,10 +20,9 @@ import fr.guim.cinedoury.core.ui.toTimeText
 /** « S02E05 »: an episode in a button; a special by its title instead (U11: « S00E01 » says nothing). */
 @Composable
 internal fun MediaItem.shortCode(): String? {
-    if (episode?.special == true) return null
-    val season = episode?.seasonNumber ?: return null
-    val number = episode?.episodeNumber ?: return null
-    return stringResource(R.string.episode_short, season, number)
+    val info = episode?.takeIf { !it.special } ?: return null
+    val number = info.episodeNumber ?: return null
+    return info.seasonNumber?.let { stringResource(R.string.episode_short, it, number) }
 }
 
 /**
