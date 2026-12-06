@@ -34,7 +34,8 @@ son domaine :
 | Transcodage à la taille de l'écran (31/10/2026, Chromecast en 1.0.2 sur télé 1080p SDR) : N, bandeau « Connexion perdue » seulement sur des chargements en échec ; O, réencodage jamais plus grand que l'écran, débit plafonné en « Automatique », H.264 High ; P, HDR lu sur le mode courant de l'écran (API 34), tone mapping direct sur écran SDR ; Q, une lecture figée 30 s finit sur une erreur ; R, tampon de la TV borné à 40 % du tas (la Shield se fermait par manque de mémoire en lecture directe 4K) | en revue (§ 4.29) | — |
 | Fiches vides (02/11/2026, téléphone en essai, logique partagée avec la TV) : S, une saison d'« Ajouts récents » ouvre la fiche de sa série sur elle ; T, un dossier à une vidéo ouvre cette vidéo, un dossier à plusieurs montre son contenu en grille, filtres et index local des vidéos perso ; U, une fiche sans rien à lire le dit, et pourquoi dans « ⋯ » ; V, téléphone hors de la maison : adresse à distance ajoutée depuis l'écran « Le serveur ne répond pas » | en revue (§ 4.30 et 4.31 ; captures dans `docs/screenshots/fiches-vides/`) | — |
 | Pistes, icône et son (06/11/2026, usage réel de la 1.0.5) : W, l'audio et les sous-titres choisis à la main suivent la série (par langue et nature, par profil, sur l'appareil) ; X, « Épisode précédent » cassé sur la Shield (déplacement relatif après une fermeture, lu autrement par Android 11) ; Y, son qui continuait après avoir quitté une vidéo (lecteur refait par l'écran sortant, lecture lancée sans écran) | en revue (§ 4.32 ; captures dans `docs/screenshots/pistes-icone-son/`) | — |
-| Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.33) | — |
+| Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.34) | — |
+| Relecture de sécurité de la 1.0.6 (06/12/2026) : S1, le téléphone n'envoie jamais son jeton en clair à une adresse locale non prouvée (https seulement quand il existe, « Adresse locale seulement » au choix, adresse distante en `http://` refusée) ; S2, la clé de release n'est plus donnée au code qu'elle signe (construction sans secret, signature à part) ; S3, un retour arrière de version ne plante plus au lancement ; S4, attente croissante après 5 PIN faux, « Oublier le serveur » réservé aux administrateurs, PIN avant une suppression ; S5, clé de Seerr ; S6, mise à jour depuis l'appli ; S7, démarrage sans plantage en boucle ; S8 écarté | en revue (§ 4.34) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -283,6 +284,7 @@ Décision du J0 : **SDK Kotlin officiel 1.9.3**, plutôt qu'un client généré 
   `pbkdf2-sha256:20000:<sel>:<empreinte>` (sel de 16 octets), calculé hors du fil principal. Quatre
   chiffres ne résistent pas à une recherche par qui détient la base : le PIN protège un profil d'un
   enfant, pas d'un voleur. Un nouveau PIN se saisit deux fois ; le retirer demande l'actuel.
+  Après 5 PIN faux, une attente croissante, enregistrée (§ 4.34, S4).
 - **Plusieurs comptes** restent connectés sur l'appareil, un jeton par utilisateur. Se déconnecter
   appelle `POST /Sessions/Logout` avec le jeton du profil (si le serveur répond) puis l'oublie ;
   oublier le serveur déconnecte tous ses profils puis efface serveur et profils.
@@ -308,7 +310,7 @@ le manifeste (un serveur de maison répond en clair sur le réseau local).
    expiré », bouton « Nouveau code ».
 
 **Choix de l'adresse** au démarrage (`AddressResolver`) : l'adresse locale d'abord (3 s au plus),
-puis la distante (10 s au plus). Une adresse ne compte que si le serveur qui y répond a le même
+puis la distante (10 s au plus). Le téléphone et la tablette font autrement (§ 4.34, S1). Une adresse ne compte que si le serveur qui y répond a le même
 identifiant que le serveur enregistré. Si aucune ne répond : écran « Le serveur ne répond pas »
 (« Réessayer », « Changer de serveur »), avec l'erreur la plus parlante (serveur trop ancien, puis
 autre serveur, puis silence). En mode distant, un indicateur discret « À distance » s'affiche
@@ -1565,9 +1567,10 @@ paragraphes ; gras, code et liens réduits à leur texte ; ↑ ↓ le font défi
 
 **Signature et publication** : workflow `.github/workflows/release.yml`.
 - Étiquette `v*` posée par le mainteneur : construit `:app:tv:assembleRelease` (configuration
-  `release` de la PR « fluidité » : R8, ressources, Baseline Profile), le signe avec la **clé de
-  release** — keystore PKCS12 décodé de `RELEASE_KEYSTORE_BASE64` dans `$RUNNER_TEMP`, effacé ensuite ;
-  `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` —, vérifie `versionName`,
+  `release` de la PR « fluidité » : R8, ressources, Baseline Profile) **sans signature et sans aucun
+  secret**, puis un autre job le signe avec la **clé de release** (§ 4.34, S2) — keystore PKCS12 décodé
+  de `RELEASE_KEYSTORE_BASE64` dans `$RUNNER_TEMP`, effacé ensuite ; `RELEASE_KEYSTORE_PASSWORD`,
+  `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` —, vérifie `versionName`,
   `versionCode` (`aapt2`), la signature (`apksigner`) et qu'elle n'est pas celle de la clé de débogage,
   écrit le SHA-256 et le journal des changements (`docs/releases/vX.Y.Z.md` s'il existe, sinon les
   commits depuis l'étiquette précédente), puis publie la release (`gh release create`).
@@ -1594,8 +1597,13 @@ réglages). Pistes étudiées :
 - **retenu : la version de retour.** Revenir à la 1.1.0 après une 1.2.0 défectueuse, c'est publier une
   **1.2.1 qui reprend le code de la 1.1.0** : « Run workflow » de « Release », `version: v1.2.1`,
   `source: v1.1.0` ; le workflow construit le code de `source` avec le numéro de `version`, et le
-  journal dit « Retour à la version 1.1.0 ». L'appli la propose comme toute mise à jour : rien n'est
-  perdu, aucune désinstallation. Un `version` déjà publié est refusé.
+  journal dit « Retour à la version 1.1.0 ». L'appli la propose comme toute mise à jour, sans
+  désinstallation. Un `version` déjà publié est refusé. **Sauf si la base a changé entre les deux**
+  (S3, § 4.34) : Room refuse une base écrite par une version plus récente, et la 1.0.5 sur une base de
+  la 1.0.6 (schéma 5 contre 4) planterait à chaque lancement. `version.sh` refuse donc une `source`
+  dont le schéma Room est plus ancien que celui de la dernière étiquette ; le retour arrière se fait
+  alors en annulant la modification fautive sur le code de la dernière version. Depuis S3, une base
+  plus récente que le code est effacée et refaite (profils à reconnecter) au lieu de faire planter.
 
 ### 4.19 Journaux et rapport de diagnostic (J7)
 
@@ -2917,6 +2925,107 @@ reprise et remise, piste audio refusée (5xxx), arrière-plan de la TV et du té
 (L5, ffmpeg du serveur). **Non prouvé par un test** : L10 (mode de l'écran), L13 (élagage de la marge),
 L14 (fil du cache) et le focus audio de la TV, qui demandent un appareil ; la règle de L11
 (`DecoderCheck.plays`) est testée, pas son appel dans ExoPlayer.
+### 4.34 Relecture de sécurité de la 1.0.6 (S1 à S8, 06/12/2026)
+
+Contexte : le compte Jellyfin d'un profil est souvent administrateur, et la bibliothèque est montée en
+écriture côté serveur ; un jeton volé peut donc supprimer des fichiers. Le serveur répond en HTTPS à une
+adresse publique, en `http://` sur le réseau local. Chaque constat a été vérifié dans le code de la
+1.0.6 avant d'être corrigé.
+
+**S1. Le téléphone et l'adresse locale en clair.** `/System/Info/Public` (identifiant, adresse locale)
+est public : un identifiant qui répond à une adresse privée ne prouve pas qu'on est à la maison, et le
+jeton suivrait en clair dans chaque requête. Le téléphone, qui rejoint n'importe quel Wi-Fi, choisit
+donc son adresse comme un appareil itinérant (`AddressResolver(roaming = true)`, posé par `phoneModule`) :
+- en « Automatique », dès que le serveur a une adresse `https://` (distante, ou locale en `https://`),
+  il n'essaie **qu'elle**, même à la maison (le NAT en épingle du routeur la sert aussi depuis le
+  réseau local) ; une adresse en clair n'est jamais sondée ;
+- l'adresse locale en `http://` reste utilisée sans adresse `https://`, ou si l'utilisateur choisit
+  « Adresse locale seulement » (onglet Profil, ligne qui n'apparaît qu'avec une adresse distante
+  `https://` ; le choix s'applique aussitôt par `followNetwork`). À prendre si le routeur ne sert pas
+  l'adresse publique depuis la maison ; le serveur est alors injoignable dehors ;
+- une adresse distante déjà enregistrée en `http://` (avant S1) garde l'ancien ordre : elle n'apporte
+  aucune preuve non plus.
+- La TV, fixe, garde l'adresse locale d'abord. Une **adresse distante en `http://` est refusée** sur
+  les deux (« Une adresse distante doit commencer par https:// »), et une adresse distante saisie sans
+  schéma est prise en `https://`.
+- Écarté : prouver l'identité du serveur sans envoyer le jeton (défi-réponse) ; Jellyfin 12.3 n'offre
+  rien de tel sans le jeton, et comparer l'`Id` ne prouve rien.
+- Preuve : `AddressResolverTest` (téléphone et TV × mode × adresse distante présente, `https` ou non,
+  et les adresses effectivement sondées), `PhoneAddressPolicyTest` (le téléphone est itinérant, les
+  modules partagés non), `MobileRemoteAddressTest` (adresse `http://` refusée, adresse sans schéma en
+  `https://`).
+
+**S2. La clé de release et le code construit.** Le keystore et ses mots de passe étaient dans
+l'environnement de `./gradlew` et des scripts de la ref construite, y compris pour une version d'essai
+d'une branche : un script Gradle ou une dépendance pouvait les lire. `release.yml` a désormais trois jobs :
+- `build` : la ref demandée, **sans aucun secret**, `CINE_DOURY_UNSIGNED=true` (l'APK de release reste
+  non signé, `AppRelease.kt`), `package.sh` (nom, version, paquet, SHA-256, journal) ; artefact
+  `unsigned-X.Y.Z` ;
+- `sign` : le commit du workflow lui-même (l'étiquette poussée, la branche d'où il est lancé, la fusion
+  d'une PR), jamais la ref construite ; aucun Gradle. `version.sh` recalculé et comparé, puis
+  `ci/release/sign.sh` : refuse un APK déjà signé, `zipalign -P 16`, `apksigner sign`, puis les contrôles
+  de `verify-apk.sh` (version, `versionCode`, paquet, **un seul** signataire, jamais la clé de débogage)
+  et un nouveau SHA-256. Environnement `release` (sauf sur une PR) ; sans clé, il signe avec la clé de
+  débogage et ne publie rien. Artefacts `release-X.Y.Z` et `release-mobile-X.Y.Z` comme avant ;
+- `publish` : seul job à `contents: write`, sans code de la ref ; `gh release create`.
+- Partout : `permissions: {}` en tête, `persist-credentials: false`. Les versions d'essai restent
+  signées par la clé de release et installables par-dessus.
+- **Hors du code (orchestrateur)** : déplacer les quatre secrets dans l'environnement `release`, n'y
+  admettre que `main` et les étiquettes `v*` ; puis faire un essai (voir la PR).
+- **Reste à faire** : vérification des dépendances Gradle (`gradle/verification-metadata.xml`). Non fait
+  ici : il faut les sommes de toutes les configurations résolues par la CI (émulateur, profils, Lint,
+  Robolectric), que la session ne peut pas toutes résoudre, et une liste incomplète casse la CI au
+  premier job qui en résout une autre. La séparation des jobs retire déjà la clé de leur portée.
+
+**S3. Retour arrière et base Room.** Voir § 4.18 : `fallbackToDestructiveMigrationOnDowngrade(dropAllTables
+= true)` (`CineDatabase.open`) et refus dans `version.sh`. Preuve : `CineDatabaseMigrationTest` (base en
+version 99 ouverte sans erreur), `version.sh` essayé sur les étiquettes (`source: v1.0.5` refusé,
+`v1.0.6` accepté).
+
+**S4. Profils.**
+- PIN : 5 essais, puis 30 s, doublées à chaque nouvel échec, une heure au plus (`PinThrottle`), compté
+  par profil dans le DataStore `settings` (survit au redémarrage) ; pendant l'attente, aucun PIN n'est
+  même vérifié, et le pavé dit le temps restant. Une horloge reculée ne bloque jamais plus d'une heure.
+  Le PIN reste facultatif (décision du mainteneur).
+- « Oublier ce serveur » : administrateur du serveur seulement (`SessionManager.forgetServer` refuse
+  sinon) ; pour les autres, la ligne dit pourquoi.
+- Suppression de fichiers : un profil qui a un PIN le saisit après le dernier « Supprimer »
+  (`DeletionPinDialog`, fourni par `LocalDeletionPin`) ; `ItemManager.delete` refuse si le PIN n'a pas été
+  saisi dans les deux dernières minutes. Mêmes attentes qu'à l'ouverture du profil.
+- Preuve : `SessionManagerTest` (attente, redémarrage, horloge, oubli refusé, fenêtre de suppression),
+  `J6FlowTest` (PIN faux : rien de supprimé ; bon PIN : supprimé).
+
+**S5. Seerr.** La clé enregistrée se vide quand l'adresse change (l'adresse enregistrée la rend) ; le
+client ne suit aucune redirection (OkHttp garde `X-Api-Key` en suivant) ; la page est réservée aux
+administrateurs. Preuve : `SeerrClientTest` (302 vers un autre serveur : rien ne lui parvient),
+`SeerrSettingsSecurityTest`.
+
+**S6. Mise à jour depuis l'appli.**
+- L'APK doit être le paquet de l'appli et le `versionCode` de sa release (`archiveIdentity`) ; sinon
+  rien n'est installé et la release est écartée pour de bon (`rejected_versions`) : une fausse « v99 »
+  ne cache plus les vraies.
+- « Plus tard » arrête le téléchargement (appel annulé, `ensureActive`, fichier effacé, jamais
+  « Téléchargement » après) ; un seul téléchargement à la fois ; `cacheDir/updates` est vidé à chaque
+  lancement.
+- `install` : une erreur d'écriture abandonne la session `PackageInstaller` et s'affiche ; le statut
+  donné par Android après sa confirmation s'affiche aussi ; un récepteur par session, désenregistré au
+  statut final ou à l'annulation.
+- Preuve : `UpdateRepositoryTest` (APK incohérent, autre paquet, échec d'Android, statut final,
+  « Plus tard », purge). Non prouvé : le récepteur sur un appareil (pas d'émulateur en session).
+
+**S7. Démarrage.** `KeystoreTokenCipher.decrypt` attrape aussi `ProviderException` et `IOException`, et
+`ProfileRepository.session` toute `RuntimeException` du chiffrement : le profil est déconnecté, rien
+d'autre. Chaque DataStore repart de zéro sur un fichier illisible (`preferencesStore`, et une ligne dans
+`PlaybackModule`). `SessionManager.start()` ne lève plus : un échec inattendu donne
+`StartupTarget.Failed`, montré par l'écran « Le serveur ne répond pas » (nom de l'appli à la place du
+serveur, « Réessayer »). Preuve : `SessionManagerTest`.
+
+**S8. Clé de débogage et `applicationId`.** Écarté : un `applicationIdSuffix = ".debug"` sépare le
+débogage de la release (que la signature sépare déjà : Android refuse l'un par-dessus l'autre), mais
+pas un APK de débogage d'un autre APK de débogage, qui gardent le même suffixe et la même clé publique.
+Il casserait en revanche les scripts de l'émulateur, du banc et des gestes, qui nomment le paquet.
+Règle : sur un appareil aux vrais comptes, seulement une release ou une version d'essai (clé de
+release) ; une version de développement ne se voit proposer aucune mise à jour.
 
 ## 5. Tests et CI
 

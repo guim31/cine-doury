@@ -17,7 +17,7 @@
     <string name="address_continue">Continuer</string>
     <string name="address_local_title">Adresse locale</string>
     <string name="address_local_subtitle">L\'adresse du serveur sur le réseau de la maison, essayée en premier au démarrage.</string>
-    <string name="address_remote_insecure">Une adresse distante doit commencer par https:// : en http://, votre connexion passerait en clair sur Internet.</string>
+    <string name="address_remote_insecure">Une adresse distante doit commencer par https://\u00A0: en http://, votre connexion passerait en clair sur Internet.</string>
     <string name="address_remote_title">Adresse distante</string>
     <string name="address_remote_subtitle">L\'adresse publique du serveur (https://…), essayée quand l\'adresse locale ne répond pas. Laissez vide pour n\'en garder aucune.</string>
     <string name="address_remote_placeholder" translatable="false">https://example.com</string>
