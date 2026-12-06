@@ -6,6 +6,16 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+Accueil (les deux applis) :
+
+- **Une rangée de saison** apparaît d'elle-même : « Noël » du 1er décembre au 6 janvier, « Halloween »
+  du 15 octobre au 2 novembre, avec les films et séries de la saison (non vus d'abord). Elle se masque
+  ou se déplace dans « Personnaliser l'accueil », et le choix reste d'une année sur l'autre. Pendant la
+  saison, « Ce soir » peut aussi proposer un de ses titres.
+- **« Pas pour moi »** dans le menu d'une tuile de « Ce soir » et des cartes : le titre ne vous est plus
+  proposé dans « Ce soir », une autre tuile prend sa place. « Annuler » juste après ; « Ne plus
+  l'écarter » ensuite dans le menu du titre. Le choix suit le profil d'un appareil à l'autre.
+
 Lecteur (les deux applis, sauf mention) :
 
 - **L'épisode suivant ne garde plus rien du précédent** : s'il ne se charge pas, « Réessayer » le

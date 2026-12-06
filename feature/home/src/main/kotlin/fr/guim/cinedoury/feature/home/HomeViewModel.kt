@@ -201,7 +201,8 @@ class HomeViewModel(
 
     /**
      * The mosaic « Ce soir » from its sources in the cache, null when they hold nothing yet. The row of
-     * the season, when the home shows it, gives it a title of the season (F1).
+     * the season, when the home shows it, gives it a title of the season (F1); the titles « Pas pour
+     * moi » stay out of it (F2).
      */
     private fun tonight(
         rows: Map<String, List<MediaItem>>,
@@ -217,6 +218,7 @@ class HomeViewModel(
                 rediscover = rows[keys.REDISCOVER].orEmpty(),
                 seasonal = seasonal?.let { rows[it.key] }.orEmpty(),
                 season = seasonal?.season,
+                notForMe = rows[keys.NOT_FOR_ME].orEmpty().map { it.id }.toSet(),
             )
         return Tonight.pick(sources, clock.instant()).takeIf { it.isNotEmpty() }?.let(::TonightState)
     }

@@ -58,7 +58,13 @@ fun MobileQuickMenuHost(
     val actions = LocalQuickActions.current
     val item = actions?.current(shown) ?: shown
     val continueRow = menu.continueRow
-    val options = QuickOptions.of(item, inContinue = continueRow != null, canSelect = false)
+    val options =
+        QuickOptions.of(
+            item,
+            inContinue = continueRow != null,
+            canSelect = false,
+            notForMe = actions?.isNotForMe(item) ?: (item.userData?.likes == false),
+        )
     val labels = options.associateWith { it.label() }
     MobileSheet(
         title = item.cardTitle,

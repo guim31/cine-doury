@@ -72,4 +72,9 @@
     <string name="mobile_libraries_title">Libraries</string>
     <string name="mobile_libraries_empty_title">No library yet.</string>
     <string name="mobile_libraries_empty_message">Add a library of films or TV shows to the server, then come back here.</string>
+    <!-- F2: « Pas pour moi », the mosaic « Ce soir » leaves the title out. -->
+    <string name="quick_not_for_me">Not for me</string>
+    <string name="quick_back_in_tonight">Stop hiding it</string>
+    <string name="not_for_me_notice">“%1$s” won\'t be suggested in “Tonight” any more</string>
+    <string name="not_for_me_undo">Undo</string>
 </resources>

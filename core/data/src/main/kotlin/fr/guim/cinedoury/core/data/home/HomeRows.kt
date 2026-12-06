@@ -8,6 +8,7 @@ import fr.guim.cinedoury.core.model.ItemSort
 import fr.guim.cinedoury.core.model.Library
 import fr.guim.cinedoury.core.model.LibraryId
 import fr.guim.cinedoury.core.model.LibraryKind
+import fr.guim.cinedoury.core.model.MAX_IDS
 import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.SortField
@@ -225,7 +226,12 @@ object HomeRows {
         const val LATEST = "tonight:latest"
         const val REDISCOVER = "tonight:rediscover"
 
-        val ALL = listOf(RESUME, NEXT_UP, LATEST, REDISCOVER)
+        /**
+         * The series of the episodes of the mosaic kept out of it (F2, « Pas pour moi »): an episode does
+         * not carry the rating of its series.
+         */
+        const val NOT_FOR_ME = "tonight:not-for-me"
+        val ALL = listOf(RESUME, NEXT_UP, LATEST, REDISCOVER, NOT_FOR_ME)
     }
 
     /** What a source of the mosaic reads: enough to fill it without doubles. */
@@ -284,8 +290,28 @@ object HomeRows {
                                 .flatten()
                         },
                 )
-            reads.mapValues { (_, read) -> read.await().take(TONIGHT_LIMIT) }
+            val read = reads.mapValues { (_, read) -> read.await().take(TONIGHT_LIMIT) }
+            read + (TonightKeys.NOT_FOR_ME to notForMeSeries(read.values.flatten(), source))
         }
+
+    /**
+     * The series of the episodes in [items] the user keeps out of « Ce soir » (F2). `Likes` comes with
+     * each item, but an episode does not carry its series': one request by ids, only when the mosaic
+     * has episodes. Jellyfin's `filters=Dislikes` cannot do it: it counts every item without a rating.
+     */
+    private suspend fun notForMeSeries(
+        items: List<MediaItem>,
+        source: LibrarySource,
+    ): List<MediaItem> {
+        val series = items.mapNotNull { it.episode?.seriesId }.distinct().take(MAX_IDS)
+        if (series.isEmpty()) return emptyList()
+        return quietly {
+            source
+                .items(ItemQuery(ids = series), PageRequest(limit = series.size))
+                .items
+                .filter { it.userData?.likes == false }
+        }
+    }
 
     private suspend fun each(
         libraries: List<Library>,

@@ -46,6 +46,7 @@ import fr.guim.cinedoury.core.data.home.CardStyle
 import fr.guim.cinedoury.core.data.home.HomeRowType
 import fr.guim.cinedoury.core.data.home.TonightKind
 import fr.guim.cinedoury.core.data.home.TonightTile
+import fr.guim.cinedoury.core.data.quick.NotForMeNotice
 import fr.guim.cinedoury.core.designsystem.component.CardProgressBar
 import fr.guim.cinedoury.core.designsystem.component.CineIcons
 import fr.guim.cinedoury.core.designsystem.mobile.MobileArtwork
@@ -60,6 +61,7 @@ import fr.guim.cinedoury.core.designsystem.theme.CineTheme
 import fr.guim.cinedoury.core.designsystem.theme.MobileSizes
 import fr.guim.cinedoury.core.ui.CollectEvents
 import fr.guim.cinedoury.core.ui.ImageSources
+import fr.guim.cinedoury.core.ui.MobileNotForMeUndo
 import fr.guim.cinedoury.core.ui.cardTitle
 import fr.guim.cinedoury.core.ui.imageSource
 import fr.guim.cinedoury.core.ui.landscapeImage
@@ -137,6 +139,7 @@ fun MobileHomeScreen(
     modifier: Modifier = Modifier,
     onRetry: () -> Unit = {},
     menu: MobileQuickMenu = rememberMobileQuickMenu(),
+    previewNotForMe: NotForMeNotice? = null,
 ) {
     val rows = state.rows
     val error = state.error
@@ -210,6 +213,11 @@ fun MobileHomeScreen(
                 }
             }
         }
+        // « Pas pour moi » (F2): « Annuler » for a while.
+        MobileNotForMeUndo(
+            preview = previewNotForMe,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(gutter),
+        )
     }
     MobileQuickMenuHost(menu, navigation)
 }

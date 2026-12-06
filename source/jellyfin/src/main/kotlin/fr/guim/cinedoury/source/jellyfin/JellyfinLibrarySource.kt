@@ -440,6 +440,23 @@ internal class JellyfinLibrarySource(
             data.content.toModel()
         }
 
+    // « Pas pour moi » (F2): the user's rating of the item, on the server (`POST /UserItems/{itemId}/Rating`
+    // with `likes=false`); taking it back deletes the rating. `Likes` comes back in every `UserData`.
+    override suspend fun setNotForMe(
+        item: ItemId,
+        excluded: Boolean,
+    ): UserData =
+        jellyfinCall(what = "item ${item.value}") {
+            val id = item.value.toJellyfinUuid()
+            val data =
+                if (excluded) {
+                    api.userDataApi.updateUserItemRating(itemId = id, userId = userId, likes = false)
+                } else {
+                    api.userDataApi.deleteUserItemRating(itemId = id, userId = userId)
+                }
+            data.content.toModel()
+        }
+
     // Jellyfin 12.3 has no « hide from resume »: a position of zero takes the item out of
     // `/UserItems/Resume` and leaves « vu » as it was (`POST /UserItems/{itemId}/UserData`).
     override suspend fun clearProgress(item: ItemId): UserData =

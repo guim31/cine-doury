@@ -53,7 +53,9 @@ toutes les cibles où elle a du sens.
   - « À suivre » (prochain épisode des séries en cours), avec une **fenêtre réglable**, 2 semaines par défaut comme Plex (`OnDeckWindow = 2`) ;
   - *(Essai réel 5)* sous la mosaïque « Ce soir », « Reprendre » et « À suivre » ne font qu'une rangée « Continuer » (lectures en cours, puis épisodes à suivre, sans ce que la mosaïque montre) ;
   - « Ajouts récents » par bibliothèque ;
-  - « Récemment sortis ».
+  - « Récemment sortis » ;
+  - *(F1, 06/12/2026)* une **rangée de saison**, qui n'apparaît que pendant sa période : « Noël » du 1er décembre au 6 janvier, « Halloween » du 15 octobre au 2 novembre. Films et séries de toutes les bibliothèques vidéo dont les mots-clés (TMDb, étiquettes de Jellyfin) la disent, non vus d'abord puis par note, 20 au plus, rien sous 4 titres ; masquable et déplaçable comme les autres, le choix est gardé d'une année sur l'autre. Pendant sa période, un titre non vu de la saison peut aussi prendre une tuile de « Ce soir ».
+- [P0] *(F2, 06/12/2026)* **« Pas pour moi »** dans le menu d'une tuile de « Ce soir » (appui long sur la TV, menu de la carte sur le téléphone) et des cartes ailleurs : le titre (la série, pour un épisode) quitte aussitôt la mosaïque, une autre tuile prend sa place, et il n'y revient plus pour ce profil ; « Annuler » juste après, « Ne plus l'écarter » ensuite dans le menu du titre. Gardé sur le serveur, par utilisateur (il suit le profil d'un appareil à l'autre) ; le titre reste partout ailleurs.
 - [P0] Les bibliothèques **exclues de l'accueil** dans les préférences Jellyfin du profil (`MyMediaExcludes`, `LatestItemsExcludes`) n'y apparaissent pas, comme les bibliothèques masquées de Plex. Elles restent accessibles par la navigation.
 - [P0] **Accueil personnalisable** depuis l'appli : ajouter, retirer et réordonner les rangées ; choisir les bibliothèques de chaque rangée ; affiche portrait ou vignette paysage.
 - [P1] Rangées intelligentes :

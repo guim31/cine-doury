@@ -55,6 +55,7 @@ internal fun MediaItem.toEntity(profile: ProfileKey): CachedItemEntity =
         favorite = userData?.isFavorite == true,
         unplayedCount = userData?.unplayedCount,
         lastPlayed = userData?.lastPlayed?.toEpochMilli(),
+        likes = userData?.likes,
         seriesId = episode?.seriesId?.value,
         seriesTitle = episode?.seriesTitle,
         seasonId = episode?.seasonId?.value,
@@ -99,6 +100,7 @@ internal fun CachedItemEntity.toModel(): MediaItem {
                     isFavorite = favorite,
                     unplayedCount = unplayedCount,
                     lastPlayed = lastPlayed?.let(Instant::ofEpochMilli),
+                    likes = likes,
                 )
             },
         episode =

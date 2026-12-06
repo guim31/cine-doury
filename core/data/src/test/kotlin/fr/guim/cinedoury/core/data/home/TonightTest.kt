@@ -110,4 +110,46 @@ class TonightTest {
         val ids = Tonight.pick(sources, now).map { it.item.id.value }.toSet()
         assertEquals(setOf("old", "never"), ids)
     }
+
+    @Test
+    fun `a title not for me leaves the mosaic, by its rating or its series', and another takes its place`() {
+        val notForMe = film("not-for-me", added = ago(1)).let { it.copy(userData = it.userData?.copy(likes = false)) }
+        val sources =
+            TonightSources(
+                resume = listOf(film("started", position = 10.minutes, lastPlayed = ago(1))),
+                nextUp = listOf(episode("e1", "hidden-series"), episode("e2", "series")),
+                latest = listOf(notForMe, film("added", added = ago(2))),
+                rediscover = listOf(film("old"), film("older")),
+                notForMe = setOf(ItemId("hidden-series")),
+            )
+        val tiles = Tonight.pick(sources, now)
+        assertEquals(listOf("started", "e2", "added"), tiles.take(3).map { it.item.title })
+        // The two to rediscover, in the order of the day.
+        assertEquals(setOf("old", "older"), tiles.drop(3).map { it.item.title }.toSet())
+        // Put back: the series is there again, and the film.
+        val back =
+            Tonight.pick(
+                sources.copy(notForMe = emptySet(), latest = listOf(film("added", added = ago(2)))),
+                now,
+            )
+        assertEquals(listOf("started", "e1", "e2", "added"), back.take(4).map { it.item.title })
+    }
+
+    @Test
+    fun `during its season, one unwatched title of the season comes after the episodes, before the additions`() {
+        val watched = film("watched", played = true)
+        val sources =
+            TonightSources(
+                resume = listOf(film("started", position = 10.minutes, lastPlayed = ago(1))),
+                nextUp = listOf(episode("e1", "series")),
+                latest = listOf(film("added", added = ago(2)), film("added-2", added = ago(3))),
+                seasonal = listOf(watched, film("elfes"), film("rennes")),
+                season = HomeSeasons.CHRISTMAS,
+            )
+        val tiles = Tonight.pick(sources, now)
+        assertEquals(listOf("started", "e1", "elfes", "added", "added-2"), tiles.map { it.item.title })
+        val seasonal = tiles[2]
+        assertEquals(TonightKind.Seasonal, seasonal.kind)
+        assertEquals(HomeSeasons.CHRISTMAS, seasonal.season)
+    }
 }

@@ -186,3 +186,36 @@ fun StatusPill(
         Text(text = text, style = CineTheme.typography.caption, color = colors.text2, maxLines = 1)
     }
 }
+
+/**
+ * A discreet message with one action, « Annuler » (F2): [text] in a pill, then the button. Its focus is
+ * the caller's to give ([focusRequester]) and to take back.
+ */
+@Composable
+fun UndoNotice(
+    text: String,
+    action: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    focus: CineFocus = rememberCineFocus(),
+) {
+    val colors = CineTheme.colors
+    Row(
+        modifier =
+            modifier
+                .background(colors.surface2, RoundedCornerShape(percent = 50))
+                .padding(start = CineSpacing.l, end = CineSpacing.xs, top = CineSpacing.xs, bottom = CineSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CineSpacing.m),
+    ) {
+        Text(text = text, style = CineTheme.typography.body, color = colors.text, maxLines = 2)
+        SecondaryButton(
+            text = action,
+            onClick = onAction,
+            icon = CineIcons.Restart,
+            focusRequester = focusRequester,
+            focus = focus,
+        )
+    }
+}

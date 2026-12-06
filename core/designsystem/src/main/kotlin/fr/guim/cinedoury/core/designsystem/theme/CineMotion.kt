@@ -39,6 +39,9 @@ object CineMotion {
     const val PANEL_MILLIS = 200
     const val OSD_FADE_MILLIS = 200
     const val OSD_HIDE_AFTER_MILLIS = 4_000
+
+    /** How long a message with « Annuler » stays (F2, « Pas pour moi »). */
+    const val UNDO_NOTICE_MILLIS = 8_000
     const val IMAGE_FADE_MILLIS = 200
 
     /** The microphone of the voice search breathes while it listens (J5). */

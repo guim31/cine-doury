@@ -44,7 +44,7 @@ import kotlinx.coroutines.flow.Flow
         RecentSearchEntity::class,
         SeriesTracksEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.Flow
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6, spec = ClearTitleIndex::class),
+        // F2: « Pas pour moi » (the user's rating) on the cached cards of the home.
+        AutoMigration(from = 6, to = 7),
     ],
 )
 @TypeConverters(Converters::class)

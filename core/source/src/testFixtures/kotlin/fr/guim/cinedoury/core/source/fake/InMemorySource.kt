@@ -470,6 +470,16 @@ class InMemorySource(
             return data.copy(isFavorite = favorite).also { changes[item] = it }
         }
 
+        override suspend fun setNotForMe(
+            item: ItemId,
+            excluded: Boolean,
+        ): UserData {
+            count("setNotForMe")
+            val target = items[item] ?: throw SourceException.NotFound("item ${item.value}")
+            val data = target.current().userData ?: UserData(false, Duration.ZERO, 0, false)
+            return data.copy(likes = if (excluded) false else null).also { changes[item] = it }
+        }
+
         override suspend fun clearProgress(item: ItemId): UserData {
             count("clearProgress")
             val target = items[item] ?: throw SourceException.NotFound("item ${item.value}")

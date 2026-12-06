@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.guim.cinedoury.core.data.SessionManager
 import fr.guim.cinedoury.core.data.home.CardStyle
+import fr.guim.cinedoury.core.data.quick.NotForMeNotice
 import fr.guim.cinedoury.core.designsystem.component.AmbientBackdrop
 import fr.guim.cinedoury.core.designsystem.component.CineIcons
 import fr.guim.cinedoury.core.designsystem.component.Featured
@@ -70,6 +71,7 @@ import fr.guim.cinedoury.core.model.PlaybackRequest
 import fr.guim.cinedoury.core.ui.AppRail
 import fr.guim.cinedoury.core.ui.CollectEvents
 import fr.guim.cinedoury.core.ui.ImageSources
+import fr.guim.cinedoury.core.ui.NotForMeUndo
 import fr.guim.cinedoury.core.ui.QuickMenuHost
 import fr.guim.cinedoury.core.ui.QuickMenuNavigation
 import fr.guim.cinedoury.core.ui.QuickMenuState
@@ -166,6 +168,7 @@ object HomePreview {
  * @param previewFeatured the title of the banner when nothing has the focus (screenshots).
  * @param previewRail draws the rail open on that entry (screenshots).
  * @param previewScrolledRow the row of that key scrolled to the left, under where the rail is (screenshots).
+ * @param previewNotForMe the message of « Pas pour moi » (F2, screenshots).
  */
 @Composable
 fun HomeScreen(
@@ -177,6 +180,7 @@ fun HomeScreen(
     previewFeatured: MediaItem? = null,
     previewRail: RailTarget? = null,
     previewScrolledRow: String? = null,
+    previewNotForMe: NotForMeNotice? = null,
 ) {
     val rows = state.rows
     // Read only where it is drawn (banner, backdrops): a step of the focus recomposes them, not the
@@ -398,6 +402,16 @@ fun HomeScreen(
             onContentFocus = { (focusedRow?.let { rowRequesters.requester(it) } ?: top).requestFocus() },
             previewFocused = previewRail,
             modifier = Modifier.onFocusChanged { railFocused = it.hasFocus },
+        )
+        // « Pas pour moi » (F2): « Annuler » for a while, then the focus goes back to the card of the
+        // menu, else to the mosaic (the tile it came from has left it).
+        NotForMeUndo(
+            onFocusBack = { if (!menu.refocus()) runCatching { top.requestFocus() } },
+            preview = previewNotForMe,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = CineSpacing.safeVertical, start = CineSpacing.safeHorizontal),
         )
         // OK held on a card (essai réel 5).
         QuickMenuHost(menu, navigation)
