@@ -160,6 +160,9 @@ class ExoVideoPlayer(
     private var pendingAudio: Int? = null
     private var pendingSubtitles: Int? = null
     private var tracksApplied = false
+
+    /** A missing decoder was told for this stream: once per [load], not at each change of tracks (L7). */
+    private var decoderReported = false
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
     private var passthrough = false
@@ -175,11 +178,18 @@ class ExoVideoPlayer(
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    eventFlow.tryEmit(PlayerEvent.Failed(error.toFailure(), PlaybackErrors.detail(error)))
+                    eventFlow.tryEmit(
+                        PlayerEvent.Failed(
+                            error.toFailure(),
+                            PlaybackErrors.detail(error),
+                            track = PlaybackErrors.trackOf(error),
+                            stream = stream,
+                        ),
+                    )
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) eventFlow.tryEmit(PlayerEvent.Ended)
+                    if (playbackState == Player.STATE_ENDED) eventFlow.tryEmit(PlayerEvent.Ended(stream))
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -272,6 +282,7 @@ class ExoVideoPlayer(
         pendingAudio = audioIndex
         pendingSubtitles = subtitleIndex
         tracksApplied = false
+        decoderReported = false
         videoDecoder = null
         audioDecoder = null
         passthrough = false
@@ -441,8 +452,16 @@ class ExoVideoPlayer(
 
     /** No decoder for the video (or for every audio track): the server must transcode ([DecoderCheck]). */
     private fun checkDecoders(tracks: Tracks) {
+        if (decoderReported) return
         val missing = DecoderCheck.missing(tracks) ?: return
-        main.post { eventFlow.tryEmit(PlayerEvent.Failed(PlaybackFailure.Decoder, "No decoder for $missing")) }
+        decoderReported = true
+        // Told with the stream it is about: posted, it may arrive after another load (L7).
+        val current = stream
+        main.post {
+            eventFlow.tryEmit(
+                PlayerEvent.Failed(PlaybackFailure.Decoder, "No decoder for $missing", missing.track, current),
+            )
+        }
     }
 
     override fun snapshot(): PlayerSnapshot {

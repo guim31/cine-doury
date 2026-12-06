@@ -7,6 +7,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import fr.guim.cinedoury.core.model.StreamType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,13 +76,13 @@ class DecoderCheckTest {
     @Test
     fun `a video without any decoder asks for the transcode`() {
         val tracks = tracks(group(av1, C.FORMAT_UNSUPPORTED_SUBTYPE), group(mp3InFmp4, C.FORMAT_HANDLED))
-        assertEquals("video av01.0.13M.10", DecoderCheck.missing(tracks))
+        assertEquals(DecoderCheck.Missing(StreamType.Video, "video av01.0.13M.10"), DecoderCheck.missing(tracks))
     }
 
     @Test
     fun `audio without any decoder for every track asks for the transcode`() {
         val tracks = tracks(group(h264, C.FORMAT_HANDLED), group(dts, C.FORMAT_UNSUPPORTED_SUBTYPE))
-        assertEquals("audio ${MimeTypes.AUDIO_DTS}", DecoderCheck.missing(tracks))
+        assertEquals(DecoderCheck.Missing(StreamType.Audio, "audio ${MimeTypes.AUDIO_DTS}"), DecoderCheck.missing(tracks))
     }
 
     @Test
