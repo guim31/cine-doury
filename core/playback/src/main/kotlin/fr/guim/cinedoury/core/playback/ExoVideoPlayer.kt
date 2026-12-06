@@ -62,7 +62,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * - the screen follows the frame rate of the film when the system can do it seamlessly
  *   (`Surface.setFrameRate`); the change of mode, when needed, is the screen's ([DisplayModes]);
  * - a stream whose video or audio no decoder takes is a failure ([PlaybackFailure.Decoder]), for the
- *   fallback to transcoding, rather than a silent black picture.
+ *   fallback to transcoding, rather than a silent black picture;
+ * - the focus of the sound, and headphones that go off pause, on the TV as on the phone.
  */
 @OptIn(UnstableApi::class)
 class ExoVideoPlayer(
@@ -138,18 +139,18 @@ class ExoVideoPlayer(
                         C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                     },
                 )
-                if (nomad != null) {
-                    // A call or another sound pauses, then resumes; headphones unplugged pause (M2).
-                    setAudioAttributes(
-                        AudioAttributes
-                            .Builder()
-                            .setUsage(C.USAGE_MEDIA)
-                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                            .build(),
-                        true,
-                    )
-                    setHandleAudioBecomingNoisy(true)
-                }
+                // A call or another sound pauses, then resumes; headphones unplugged pause (M2). The TV too
+                // (improvement 2): Bluetooth headphones that go off pause the film rather than send its
+                // sound to the amplifier of the living room.
+                setAudioAttributes(
+                    AudioAttributes
+                        .Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true,
+                )
+                setHandleAudioBecomingNoisy(true)
             }
 
     /** Which stream the margin follows: one more at each [load]. */
