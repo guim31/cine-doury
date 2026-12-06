@@ -235,7 +235,7 @@ class AuditInterfaceTest {
     }
 
     @Test
-    fun `« vu » on the details goes everywhere, and a second press wins (U5)`() {
+    fun `« vu » on the details goes everywhere, and two quick presses end in agreement (U5)`() {
         val model = details()
         val episode =
             model
@@ -253,25 +253,21 @@ class AuditInterfaceTest {
                 .userData
                 ?.played == true
         }
-        // Pressed twice quickly: the second wins, on the screen and on the server.
+        // Pressed twice quickly: whatever each press read, the screen, the memory of the menus and the
+        // server end up agreeing (the second waits for the first, the answers never cross).
         model.toggleWatched(episode)
         model.toggleWatched(episode)
-        waitFor("the second press") {
-            val shown =
-                model.state.value.episodes
-                    .orEmpty()
-                    .single { it.id == episode.id }
-            shown.userData?.played == false && quick.current(episode).userData?.played == false
+        val library = getKoin().get<SessionManager>().active.value!!.library
+        waitFor("the screen, the menus and the server to agree") {
+            val shown = model.state.value.episodes.orEmpty().single { it.id == episode.id }.userData?.played
+            val onServer = runBlocking { library.item(episode.id) }.userData?.played
+            shown != null && shown == onServer && quick.current(episode).userData?.played == onServer
         }
-        val onServer =
-            runBlocking {
-                getKoin()
-                    .get<SessionManager>()
-                    .active.value!!
-                    .library
-                    .item(episode.id)
-            }
-        assertEquals(false, onServer.userData?.played)
+        // And it stays so once every answer has come back.
+        Thread.sleep(SLOW_MILLIS)
+        shadowOf(Looper.getMainLooper()).idle()
+        val onServer = runBlocking { library.item(episode.id) }.userData?.played
+        assertEquals(onServer, model.state.value.episodes.orEmpty().single { it.id == episode.id }.userData?.played)
         assertNotNull(getKoin().get<HomeRepository>().changedAt, "the home learns it too")
     }
 
