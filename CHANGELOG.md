@@ -64,6 +64,9 @@ Relecture de l'interface de la 1.0.6 (les deux applis, sauf mention) :
   fini quitte « Reprendre » même si le serveur ne le sait pas encore.
 - Recherche : un profil enfant ne voit plus, le temps que le serveur réponde, des titres d'un autre
   profil (index des titres par profil, refait une fois après la mise à jour).
+- **« Qui regarde ? »** : chaque profil sans image a sa couleur, franche et jamais la même que celle
+  d'un autre profil de l'appareil (deux « R » se distinguent) ; l'image d'un profil posée sur le
+  serveur après sa connexion apparaît enfin.
 - Petites corrections : saut A–Z du téléphone qui finissait sur une autre lettre, heure de fin qui
   suit l'horloge, « Monter » rapide dans la personnalisation, double OK qui ouvrait deux fiches,
   « À suivre » vide en cas d'erreur, dossiers de plus de 200 éléments, sélection marquée vue sans

@@ -36,7 +36,7 @@ son domaine :
 | Pistes, icône et son (06/11/2026, usage réel de la 1.0.5) : W, l'audio et les sous-titres choisis à la main suivent la série (par langue et nature, par profil, sur l'appareil) ; X, « Épisode précédent » cassé sur la Shield (déplacement relatif après une fermeture, lu autrement par Android 11) ; Y, son qui continuait après avoir quitté une vidéo (lecteur refait par l'écran sortant, lecture lancée sans écran) | en revue (§ 4.32 ; captures dans `docs/screenshots/pistes-icone-son/`) | — |
 | Relecture du lecteur de la 1.0.6 (06/12/2026) : une génération par flux (L1, L7, L9 : épisode suivant, repli, rechargements concurrents), flux non donné qui garde la vidéo et ses rapports (L2), arrêt hors réseau gardé sur l'appareil (L3), profil au réseau du moment (L4), repli qui réencode la piste fautive (L5), pistes et qualité gardées (L6, L12), pistes portées par le flux (L8, L11), un seul changement de mode HDMI (L10), petites fuites (L13), cache hors du fil principal (L14), jeton au seul serveur (L15) ; TV : lecteur libéré en arrière-plan, focus audio ; écran allumé seulement en lecture ; stéréo sur réseau mobile | en revue (§ 4.34) | — |
 | Relecture de sécurité de la 1.0.6 (06/12/2026) : S1, le téléphone n'envoie jamais son jeton en clair à une adresse locale non prouvée (https seulement quand il existe, « Adresse locale seulement » au choix, adresse distante en `http://` refusée) ; S2, la clé de release n'est plus donnée au code qu'elle signe (construction sans secret, signature à part) ; S3, un retour arrière de version ne plante plus au lancement ; S4, attente croissante après 5 PIN faux, « Oublier le serveur » réservé aux administrateurs, PIN avant une suppression ; S5, clé de Seerr ; S6, mise à jour depuis l'appli ; S7, démarrage sans plantage en boucle ; S8 écarté | en revue (§ 4.34) | — |
-| Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
+| Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -3122,6 +3122,22 @@ sécurité sont traités à part (§ 4.33 et § 4.34, PR #29 et #30).
   serveur place (une ligne de `PlayerViewModel.loadNeighbours`). Marquer une saison « vue » marque
   aussi, côté Jellyfin, les spéciaux placés dans cette saison. Preuves : `JellyfinLongSeriesIntegrationTest`
   (place, `NextUp`), `SeriesPlacesTest`, `AuditInterfaceTest` ; captures 271 (TV) et 272 (téléphone).
+- **U12. « Qui regarde ? »** (ajouté par l'orchestrateur à la demande du mainteneur). Deux profils de même
+  initiale ne se distinguaient pas : `artworkColors(name)` donne des teintes sombres et proches. Les
+  profils sans image ont désormais leur palette, **8 teintes franches** (`ProfileColors`, `:core:designsystem` ;
+  bleu, orange, rose, vert, violet, rouge, turquoise, jaune, chacune lisible sous l'initiale blanche,
+  `ContrastTest`), attribuées par `ProfileColorSlots` (`:core:model`) : chaque profil prend sa teinte
+  préférée (de son identifiant), dans l'ordre des identifiants, ou la suivante libre : **jamais deux
+  fois la même** sur un appareil tant qu'il n'a pas plus de 8 profils, et la même d'une fois à l'autre.
+  « Qui regarde ? » (TV et téléphone) et le rail suivent la liste des profils de l'appareil
+  (`SessionManager.profileColor`) ; le code PIN, qui ne montre qu'un profil, prend sa teinte préférée
+  (la même, sauf collision). **Images** : `refreshProfiles` ne lisait que `/Users/Public`, qui ne liste
+  pas un utilisateur caché (le cas normal) ; un profil gardait l'image de sa connexion. Une fois la
+  liste affichée et le premier focus donné, chaque profil connecté est relu avec **son propre jeton**
+  (`SourceConnector.currentUser`, Jellyfin `/Users/Me`) : nom et image suivent ; un jeton refusé
+  laisse le profil tel quel, connecté (`ProfileRepository.refreshSignedIn`). Preuves :
+  `ProfileColorSlotsTest`, `SessionManagerTest` (image posée après la connexion, jeton expiré),
+  `ContrastTest` ; captures 273 (TV) et 274 (téléphone) avant/après.
 - **Mineurs.**
   - « À suivre » d'une bibliothèque en échec affiche l'erreur, plus un onglet vide (TV ; le téléphone
     le faisait déjà).
