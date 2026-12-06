@@ -2,6 +2,7 @@ package fr.guim.cinedoury.core.data.index
 
 import androidx.room.Room
 import fr.guim.cinedoury.core.data.db.CineDatabase
+import fr.guim.cinedoury.core.data.library.ItemPager
 import fr.guim.cinedoury.core.model.AudioFormat
 import fr.guim.cinedoury.core.model.DynamicRange
 import fr.guim.cinedoury.core.model.EpisodeInfo
@@ -16,6 +17,7 @@ import fr.guim.cinedoury.core.model.LibraryKind
 import fr.guim.cinedoury.core.model.MediaItem
 import fr.guim.cinedoury.core.model.MediaSource
 import fr.guim.cinedoury.core.model.MediaStream
+import fr.guim.cinedoury.core.model.Page
 import fr.guim.cinedoury.core.model.PageRequest
 import fr.guim.cinedoury.core.model.SortField
 import fr.guim.cinedoury.core.model.StreamType
@@ -211,6 +213,50 @@ class LibraryIndexTest {
             assertEquals(1, indexed.countBelow("b"))
             // Without a filter of the index, the server answers alone.
             assertFalse(IndexedQuery(source, index, SERVER, query.copy(filters = ItemFilters())).usesIndex)
+        }
+
+    /**
+     * Jellyfin draws a new order at each request for `SortBy=Random` (U1): read page by page, some
+     * films come twice and others never, and the phone's grid stops on a key used twice.
+     */
+    @Test
+    fun `random order is drawn once, every film once, whatever the server draws per page`() =
+        runTest {
+            val many = (0 until 30).map { film("f$it") }
+            val base = source(*many.toTypedArray())
+            val draws = kotlin.random.Random(7)
+            val server =
+                object : LibrarySource by base {
+                    override suspend fun items(
+                        query: ItemQuery,
+                        page: PageRequest,
+                    ): Page<MediaItem> {
+                        if (query.sort.field != SortField.Random) return base.items(query, page)
+                        val all = base.items(query, PageRequest(0, Int.MAX_VALUE)).items.shuffled(draws)
+                        return Page(all.drop(page.startIndex).take(page.limit), page.startIndex, all.size)
+                    }
+                }
+            val query = ItemQuery(films.id, setOf(ItemKind.Movie), ItemSort(SortField.Random))
+            val pages = (0 until 3).map { PageRequest(it * 10, 10) }
+            // What the 1.0.6 did: the server's pages, one draw each.
+            val drawnPerPage = pages.flatMap { server.items(query, it).items.map { item -> item.id } }
+            assertTrue(drawnPerPage.toSet().size < 30, "the server's pages repeat films: $drawnPerPage")
+
+            val pager = ItemPager(backgroundScope, pageSize = 10)
+            val indexed = IndexedQuery(server, index, SERVER, query)
+            pager.load { indexed.page(it) }
+            // The work of `backgroundScope` runs with `runCurrent`, not `advanceUntilIdle`.
+            testScheduler.runCurrent()
+            pager.request(9)
+            pager.request(19)
+            testScheduler.runCurrent()
+            val items = pager.items.value
+            assertEquals(30, items.total)
+            // The keys of the phone's grid (`MobileLibraryScreens`): an id, else the place.
+            val keys = (0 until 30).map { items[it]?.id?.value ?: "slot-$it" }
+            assertEquals(30, keys.toSet().size)
+            assertEquals(many.map { it.id }.toSet(), (0 until 30).mapNotNull { items[it]?.id }.toSet())
+            assertTrue(keys.none { it.startsWith("slot-") })
         }
 
     private companion object {

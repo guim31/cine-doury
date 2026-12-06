@@ -89,4 +89,13 @@ class ItemPagerTest {
             assertEquals(1, pager.items.value.total)
             assertEquals(generation + 1, pager.items.value.generation)
         }
+
+    @Test
+    fun `an item read on another page is left out, so that no key is used twice`() {
+        val first = PagedItems(pageSize = 3).with(Page(listOf(film("a"), film("b"), film("c")), 0, 6))
+        // « c » shifted to the next page: a film was added on the server between the two pages.
+        val both = first.with(Page(listOf(film("c"), film("d"), film("e")), 3, 6))
+        val keys = (0 until 6).map { both[it]?.id?.value ?: "slot-$it" }
+        assertEquals(listOf("a", "b", "c", "d", "e", "slot-5"), keys)
+    }
 }
