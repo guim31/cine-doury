@@ -95,8 +95,11 @@ import fr.guim.cinedoury.feature.settings.SettingsSection
 import fr.guim.cinedoury.feature.update.UpdateRepository
 import fr.guim.cinedoury.feature.update.UpdateRoute
 import fr.guim.cinedoury.tv.catalog.CatalogScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.core.context.GlobalContext
 import android.view.KeyEvent as NativeKeyEvent
@@ -606,10 +609,11 @@ private fun settingsNavigation(
 
     override fun report() = navigator.push(Route.Report)
 
+    /** The memory at once; the disk off the main thread (audit de l'interface: a pause of the remote). */
     override fun clearImageCache() {
         val images = SingletonImageLoader.get(context)
         images.memoryCache?.clear()
-        images.diskCache?.clear()
+        CoroutineScope(Dispatchers.IO).launch { images.diskCache?.clear() }
     }
 
     override fun catalog() = navigator.push(Route.Catalog)

@@ -145,6 +145,8 @@ class ProblemsViewModel(
 
     override fun confirmDelete() {
         val deletion = local.value.deletion ?: return
+        // A second press while it runs sent a second DELETE, and a false failure (audit de l'interface).
+        if (deletion.running) return
         if (deletion.preview.needsSecondConfirmation && !deletion.second) {
             local.update { it.copy(deletion = deletion.copy(second = true)) }
             return

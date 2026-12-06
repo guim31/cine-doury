@@ -180,7 +180,12 @@ class Navigator(
 
     private fun entry(route: Route) = BackStackEntry(route, nextId++)
 
+    /**
+     * Opens [route] over the current screen. The same screen twice in a row is ignored (audit de
+     * l'interface): OK pressed twice on a card during the fade opened two identical details.
+     */
     fun push(route: Route) {
+        if (entries.last().route == route) return
         val entry = entry(route)
         OpeningTrace.begin(entry)
         entries = entries + entry

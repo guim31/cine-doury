@@ -162,7 +162,9 @@ class Navigator(
 
     private fun entry(route: Route) = BackStackEntry(route, nextId++)
 
+    /** Opens [route] over the current screen; the same screen twice in a row (a double tap) once. */
     fun push(route: Route) {
+        if (entries.last().route == route) return
         entries = entries + entry(route)
     }
 
