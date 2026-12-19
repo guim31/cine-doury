@@ -238,7 +238,14 @@ fun PlayerState.infoLines(snapshot: PlayerSnapshot): List<Pair<String, String>> 
         (audio?.let { stringResource(R.string.info_audio_value, it.codec, it.channels, it.sampleRate) } ?: none)
     lines += stringResource(R.string.info_passthrough) to
         stringResource(if (audio?.passthrough == true) R.string.info_passthrough_on else R.string.info_passthrough_off)
-    if (audio?.decoder != null) lines += stringResource(R.string.info_decoder) to audio.decoder.orEmpty()
+    val audioDecoder = audio?.decoder
+    if (audioDecoder != null) {
+        // The channels decoded: an AAC 5.1 mixed down to two would show here (Shield, API 30).
+        val decoded = audio.decodedChannels
+        val value =
+            if (decoded != null) stringResource(R.string.info_decoder_channels, audioDecoder, decoded) else audioDecoder
+        lines += stringResource(R.string.info_decoder) to value
+    }
     val bitrate = source?.bitrate ?: maxBitrate
     lines +=
         stringResource(R.string.info_bitrate) to

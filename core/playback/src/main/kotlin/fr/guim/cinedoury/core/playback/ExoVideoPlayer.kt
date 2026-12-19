@@ -1,7 +1,9 @@
 package fr.guim.cinedoury.core.playback
 
 import android.content.Context
+import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -20,13 +22,16 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -63,7 +68,8 @@ import kotlin.time.Duration.Companion.milliseconds
  *   (`Surface.setFrameRate`); the change of mode, when needed, is the screen's ([DisplayModes]);
  * - a stream whose video or audio no decoder takes is a failure ([PlaybackFailure.Decoder]), for the
  *   fallback to transcoding, rather than a silent black picture;
- * - the focus of the sound, and headphones that go off pause, on the TV as on the phone.
+ * - the focus of the sound, and headphones that go off pause, on the TV as on the phone;
+ * - a multichannel track decoded to PCM keeps its channels ([DecoderChannels]), two with [forceStereo].
  */
 @OptIn(UnstableApi::class)
 class ExoVideoPlayer(
@@ -73,6 +79,7 @@ class ExoVideoPlayer(
     matchFrameRate: Boolean,
     audioOffsetMillis: Int = 0,
     allowDolbyVision: Boolean = true,
+    forceStereo: Boolean = false,
     buffer: PlayerBuffer = PlayerBuffer.tv(Runtime.getRuntime().maxMemory()),
     dataSources: DataSources = DataSources.Direct,
     private val nomad: Nomad? = null,
@@ -120,8 +127,17 @@ class ExoVideoPlayer(
 
     private val exo: ExoPlayer =
         ExoPlayer
-            .Builder(context, Renderers(context, capabilities, allowedPassthrough, audioOffsetMillis, allowDolbyVision))
-            .setMediaSourceFactory(
+            .Builder(
+                context,
+                Renderers(
+                    context,
+                    capabilities,
+                    allowedPassthrough,
+                    audioOffsetMillis,
+                    allowDolbyVision,
+                    forceStereo,
+                ),
+            ).setMediaSourceFactory(
                 DefaultMediaSourceFactory(
                     margin?.dataSources ?: dataSources.wrap(serverSources),
                 ).setLoadErrorHandlingPolicy(
@@ -183,6 +199,9 @@ class ExoVideoPlayer(
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
     private var passthrough = false
+
+    /** The channels the decoder hands to the output, PCM only. */
+    private var decodedChannels: Int? = null
     private var dropped = 0
     private var bandwidth: Long? = null
 
@@ -246,6 +265,8 @@ class ExoVideoPlayer(
                 ) {
                     passthrough = audioTrackConfig.encoding !in PCM_ENCODINGS
                     if (passthrough) audioDecoder = null
+                    decodedChannels =
+                        if (passthrough) null else DecoderChannels.count(audioTrackConfig.channelConfig)
                 }
 
                 override fun onDroppedVideoFrames(
@@ -590,6 +611,7 @@ class ExoVideoPlayer(
             sampleRate = format.sampleRate,
             passthrough = passthrough,
             decoder = audioDecoder,
+            decodedChannels = decodedChannels,
         )
 
     override fun release() {
@@ -644,6 +666,7 @@ class ExoVideoPlayer(
         private val allowed: Set<PassthroughFormat>,
         private val audioOffsetMillis: Int,
         allowDolbyVision: Boolean,
+        private val forceStereo: Boolean,
     ) : DefaultRenderersFactory(context) {
         init {
             setEnableDecoderFallback(true)
@@ -656,6 +679,56 @@ class ExoVideoPlayer(
                     MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
                 }
             }
+        }
+
+        override fun buildAudioRenderers(
+            context: Context,
+            extensionRendererMode: Int,
+            mediaCodecSelector: MediaCodecSelector,
+            enableDecoderFallback: Boolean,
+            audioSink: AudioSink,
+            eventHandler: Handler,
+            eventListener: AudioRendererEventListener,
+            out: ArrayList<Renderer>,
+        ) {
+            val built = ArrayList<Renderer>()
+            super.buildAudioRenderers(
+                context,
+                extensionRendererMode,
+                mediaCodecSelector,
+                enableDecoderFallback,
+                audioSink,
+                eventHandler,
+                eventListener,
+                built,
+            )
+            // The renderer of Media3, but for the channels the decoder may give ([DecoderChannels]).
+            out +=
+                built.map { renderer ->
+                    if (renderer is MediaCodecAudioRenderer) {
+                        object : MediaCodecAudioRenderer(
+                            context,
+                            codecAdapterFactory,
+                            mediaCodecSelector,
+                            enableDecoderFallback,
+                            eventHandler,
+                            eventListener,
+                            audioSink,
+                        ) {
+                            override fun getMediaFormat(
+                                format: Format,
+                                codecMimeType: String,
+                                codecMaxInputSize: Int,
+                                codecOperatingRate: Float,
+                            ): MediaFormat =
+                                super
+                                    .getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
+                                    .also { DecoderChannels.apply(it, Build.VERSION.SDK_INT, forceStereo) }
+                        }
+                    } else {
+                        renderer
+                    }
+                }
         }
 
         override fun buildAudioSink(

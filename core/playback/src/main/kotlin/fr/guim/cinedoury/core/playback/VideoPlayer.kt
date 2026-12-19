@@ -118,11 +118,16 @@ data class VideoOutput(
     val decoder: String?,
 )
 
-/** @param passthrough the audio goes to the amplifier as it is (no decoder, no PCM). */
+/**
+ * @param channels the channels of the track.
+ * @param passthrough the audio goes to the amplifier as it is (no decoder, no PCM).
+ * @param decodedChannels the channels the decoder hands to the output (PCM), null in passthrough.
+ */
 data class AudioOutput(
     val codec: String,
     val channels: Int,
     val sampleRate: Int,
     val passthrough: Boolean,
     val decoder: String?,
+    val decodedChannels: Int? = null,
 )

@@ -38,6 +38,7 @@ son domaine :
 | Relecture de sécurité de la 1.0.6 (06/12/2026) : S1, le téléphone n'envoie jamais son jeton en clair à une adresse locale non prouvée (https seulement quand il existe, « Adresse locale seulement » au choix, adresse distante en `http://` refusée) ; S2, la clé de release n'est plus donnée au code qu'elle signe (construction sans secret, signature à part) ; S3, un retour arrière de version ne plante plus au lancement ; S4, attente croissante après 5 PIN faux, « Oublier le serveur » réservé aux administrateurs, PIN avant une suppression ; S5, clé de Seerr ; S6, mise à jour depuis l'appli ; S7, démarrage sans plantage en boucle ; S8 écarté | en revue (§ 4.34) | — |
 | Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
 | Saison et « Pas pour moi » (06/12/2026, demandé par le mainteneur) : F1, rangée de saison sur l'accueil (Noël, Halloween ; étiquettes TMDb mesurées sur le Jellyfin de test), personnalisable, et une tuile de saison dans « Ce soir » ; F2, « Pas pour moi » écarte un titre de « Ce soir », gardé sur le serveur (`Likes`), « Annuler » et « Ne plus l'écarter » ; base Room en version 7 | en revue (§ 4.36 ; captures dans `docs/screenshots/saison-pas-pour-moi/`, numéros 280 à 287) | [#32](https://github.com/guim31/cine-doury/pull/32) |
+| AAC multicanal réduit en stéréo (19/12/2026, Shield en Android 11 sur ampli 5.1) : le décodeur rend tous les canaux sous l'API 32, deux avec « Sortie stéréo forcée » ; canaux décodés dans « Informations » | en revue (§ 4.37) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -3235,6 +3236,35 @@ Deux fonctions demandées par le mainteneur, TV et téléphone (logique commune 
   (« Coraline » n'y est pas) ; une série écartée depuis une autre session n'est connue d'un épisode de
   la mosaïque qu'au rafraîchissement suivant ; le menu d'un épisode hors de l'accueil ne sait pas que sa
   série est écartée (il propose « Pas pour moi », sans effet de plus) ; aucune mesure sur appareil.
+
+### 4.37 AAC multicanal réduit en stéréo sur la Shield (19/12/2026)
+
+Constat réel : Shield TV Pro 2019 (Android 11, API 30) en HDMI sur un ampli 5.1. Un film en lecture
+directe, piste **AAC 5.1** (48 kHz) : la Shield sort bien un E-AC3 à 6 canaux (son réencodeur Dolby du
+PCM), mais l'ampli n'y voit que **deux canaux** (FL/FR, Dolby PLII Movie) : pas de centrale.
+
+- **Cause** (lue dans Media3 1.11.1, à confirmer sur la Shield) : le décodeur AAC d'Android réduit en
+  stéréo tant qu'on ne lui demande pas plus de canaux ; `MediaCodecAudioRenderer.getMediaFormat` ne pose
+  `KEY_MAX_OUTPUT_CHANNEL_COUNT` (99) **qu'à partir de l'API 32**. Rien d'autre ne réduit : ni le profil
+  (Shield : 8 canaux avec le passthrough, `maxPcmChannels` sinon), ni la sortie audio de Media3 (aucun
+  mixage dans `DefaultAudioSink`).
+- **Correctif** : `ExoVideoPlayer` remplace le `MediaCodecAudioRenderer` de `DefaultRenderersFactory`
+  par le même, dont `getMediaFormat` passe par `DecoderChannels` : sous l'API 32, `max-output-channel-count`
+  (la clé de l'API 32) **et** `aac-max-output-channel_count` (l'ancienne clé, lue par les décodeurs AAC
+  OMX et Codec2 d'Android 11) valent 8 (7.1, le plus qu'un décodeur AAC donne, dans la plage des
+  décodeurs Codec2 ; 99 pourrait y être refusé). Un décodeur qui ne connaît pas une clé l'ignore :
+  Opus, Vorbis et FLAC décodés en PCM reçoivent la même demande. Dès l'API 32, rien ne change.
+- **« Sortie stéréo forcée »** : le profil demande déjà deux canaux au serveur ; le décodeur reçoit en
+  plus la limite 2 sur toute API (un décodeur mixe mieux que la sortie), ce qui couvre un flux arrivé
+  multicanal malgré tout.
+- **Choix écartés** : l'extension FFmpeg de Media3 (GPL, § 4.2) ; demander au serveur un transcodage
+  AAC 5.1 → E-AC3 (un aller-retour au serveur et une perte pour un défaut du client).
+- **Vérification** : la fenêtre « Informations » du lecteur dit les canaux que le décodeur rend à la
+  sortie (« Décodeur : c2.android.aac.decoder, 6 canaux en sortie », `AudioTrackConfig.channelConfig`).
+  Sur la Shield, après fusion : ce film doit y montrer 6 canaux, et l'ampli des canaux d'entrée 5.1.
+- **Preuves** : `DecoderChannelsTest` (clés sous l'API 32, rien dès l'API 32, stéréo forcée partout,
+  canaux d'un masque), `PlaybackProfilesTest` (Shield sans passthrough : 8 canaux). **Non prouvé** :
+  l'effet sur la Shield (aucun émulateur ne réduit l'AAC ainsi ; test réel après fusion).
 
 ## 5. Tests et CI
 

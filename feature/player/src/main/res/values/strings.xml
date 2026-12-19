@@ -78,6 +78,7 @@
     <string name="info_resolution">Résolution</string>
     <string name="info_range">Plage dynamique</string>
     <string name="info_decoder">Décodeur</string>
+    <string name="info_decoder_channels">%1$s, %2$d\u00A0canaux en sortie</string>
     <string name="info_audio">Audio</string>
     <string name="info_passthrough">Passthrough</string>
     <string name="info_bitrate">Débit</string>

@@ -77,6 +77,7 @@
     <string name="info_resolution">Resolution</string>
     <string name="info_range">Dynamic range</string>
     <string name="info_decoder">Decoder</string>
+    <string name="info_decoder_channels">%1$s, %2$d output channels</string>
     <string name="info_audio">Audio</string>
     <string name="info_passthrough">Passthrough</string>
     <string name="info_bitrate">Bitrate</string>
