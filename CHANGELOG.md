@@ -6,6 +6,10 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+## 1.1.1 — 19/12/2026
+
+Notes de version : [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md).
+
 Lecteur (les deux applis) :
 
 - **Le son AAC 5.1 garde ses canaux sur Android 11** (Shield) : l'ampli reçoit une vraie centrale au lieu
