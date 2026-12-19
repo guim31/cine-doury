@@ -182,6 +182,7 @@ val phoneModule =
                     matchFrameRate = settings.matchFrameRate,
                     audioOffsetMillis = settings.audioOffsetMillis,
                     allowDolbyVision = settings.allowDolbyVision,
+                    forceStereo = settings.forceStereo,
                     buffer = PlayerBuffer.phone(memoryClass),
                     nomad =
                         Nomad(

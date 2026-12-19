@@ -6,6 +6,12 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+Lecteur (les deux applis) :
+
+- **Le son AAC 5.1 garde ses canaux sur Android 11** (Shield) : l'ampli reçoit une vraie centrale au lieu
+  d'une stéréo élargie (Dolby PLII). « Sortie stéréo forcée » demande toujours deux canaux.
+- **« Informations »** dit combien de canaux le décodeur rend à la sortie.
+
 ## 1.1.0 — 06/12/2026
 
 Notes de version : [`docs/releases/v1.1.0.md`](docs/releases/v1.1.0.md).

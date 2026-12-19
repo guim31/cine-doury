@@ -12,6 +12,10 @@ fun RepositoryHandler.useMirror() {
 }
 
 beforeSettings {
+    // The plugin portal redirects Kotlin's artifacts to Maven Central: the mirror comes first.
+    pluginManagement.repositories.google()
+    pluginManagement.repositories.maven(mirror)
+    pluginManagement.repositories.gradlePluginPortal()
     pluginManagement.repositories.useMirror()
     dependencyResolutionManagement.repositories.useMirror()
 }

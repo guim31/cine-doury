@@ -59,6 +59,7 @@ val playbackModule =
                     settings.matchFrameRate,
                     audioOffsetMillis = settings.audioOffsetMillis,
                     allowDolbyVision = settings.allowDolbyVision,
+                    forceStereo = settings.forceStereo,
                 )
             }
         }

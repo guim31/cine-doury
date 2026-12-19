@@ -117,6 +117,14 @@ class PlaybackProfilesTest {
     }
 
     @Test
+    fun `a Shield without passthrough still takes the multichannel PCM its output declares`() {
+        // An AAC 5.1 is played as it is and decoded on the device: never a downmix asked of the server.
+        val profile = PlaybackProfiles.build(SampleDevices.shield, ProfileOptions(passthrough = emptySet()))
+        assertEquals(8, profile.maxAudioChannels)
+        assertTrue("aac" in profile.audioCodecs)
+    }
+
+    @Test
     fun `the quality chosen is the bitrate asked for`() {
         val settings =
             fr.guim.cinedoury.core.model
