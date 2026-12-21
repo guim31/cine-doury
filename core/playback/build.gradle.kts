@@ -19,4 +19,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // ExoPlaybackException reads the clock of Android: PlaybackErrorsTest runs on Robolectric (G, M2).
     testImplementation(libs.robolectric)
+    testImplementation(libs.media3.test.utils.robolectric)
 }

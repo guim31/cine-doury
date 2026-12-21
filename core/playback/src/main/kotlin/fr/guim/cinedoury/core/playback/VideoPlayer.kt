@@ -111,6 +111,12 @@ data class PlayerSnapshot(
     val failingLoads: Int = 0,
     /** Why the last load failed, for « Plus d'infos »; null while loads succeed. */
     val lastLoadError: String? = null,
+    /** The stream carries an audio track the device plays, decoded or sent to the amplifier (`SPEC.md` § 4.38). */
+    val audioExpected: Boolean = false,
+    /** An audio track of the stream is chosen. */
+    val audioSelected: Boolean = false,
+    /** The audio buffers the output took since the audio renderer started (each stream starts it again). */
+    val audioRendered: Long = 0,
 )
 
 /**

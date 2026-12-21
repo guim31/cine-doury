@@ -82,8 +82,8 @@ internal val AUDIO_ATTRIBUTES: AudioAttributes =
  * - the focus of the sound, and headphones that go off pause, on the TV as on the phone;
  * - a multichannel track decoded to PCM keeps its channels ([DecoderChannels]), two with [forceStereo];
  * - an audio output that goes away (the HDMI of the Shield at each change of mode) is told as such
- *   ([PlaybackFailure.AudioOutput]), with the outputs that came and went ([AudioOutputWatch], `SPEC.md`
- *   § 4.38).
+ *   ([PlaybackFailure.AudioOutput]), with the outputs that came and went ([AudioOutputWatch]), and the
+ *   audio actually handed to the output is in [snapshot], for a picture without sound (`SPEC.md` § 4.38).
  */
 @OptIn(UnstableApi::class)
 class ExoVideoPlayer(
@@ -611,6 +611,7 @@ class ExoVideoPlayer(
     override fun snapshot(): PlayerSnapshot {
         val video = exo.videoFormat
         val audio = exo.audioFormat
+        val audioGroups = exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         return PlayerSnapshot(
             position = exo.currentPosition.coerceAtLeast(0).milliseconds,
             duration =
@@ -631,6 +632,14 @@ class ExoVideoPlayer(
             loadsCompleted = loadsCompleted,
             failingLoads = failingLoads,
             lastLoadError = lastLoadError,
+            // The amplifier took the audio of this stream: it is expected, even once the output no longer takes it.
+            audioExpected = audioGroups.any { DecoderCheck.plays(it) } || amplifierTook != null,
+            audioSelected = audioGroups.any { it.isSelected },
+            audioRendered =
+                exo.audioDecoderCounters
+                    ?.also { it.ensureUpdated() }
+                    ?.renderedOutputBufferCount
+                    ?.toLong() ?: 0,
             margin =
                 margin?.status(
                     exo.currentPosition.coerceAtLeast(0).milliseconds,

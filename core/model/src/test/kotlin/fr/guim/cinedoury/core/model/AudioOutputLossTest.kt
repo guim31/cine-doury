@@ -9,8 +9,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The audio output that goes away under the player (`SPEC.md` § 4.38): the same stream played again
- * before any fallback.
+ * The audio output that goes away under the player, and the picture without sound (`SPEC.md` § 4.38):
+ * the same stream played again before any fallback, and a picture that moves for 5 s without sound
+ * told as silent.
  */
 class AudioOutputLossTest {
     private fun stream(method: PlayMethod) =
@@ -63,5 +64,79 @@ class AudioOutputLossTest {
             FallbackAction.Transcode,
             PlaybackFallback.next(direct, PlaybackFailure.Decoder, tsTried = false, replaysLeft = 2),
         )
+    }
+
+    private val step = 250.milliseconds
+
+    /** [duration] of film playing, one look every [step]. */
+    private fun SilenceWatch.play(
+        from: Duration,
+        duration: Duration,
+        selected: Boolean = true,
+        rendered: (Int) -> Long,
+        expected: Boolean = true,
+    ): Boolean {
+        var silent = false
+        val steps = (duration / step).toInt()
+        for (i in 0..steps) {
+            silent = sample(SilenceWatch.Sample(from + step * i, true, expected, selected, rendered(i)))
+        }
+        return silent
+    }
+
+    @Test
+    fun `sound going out is never silent`() {
+        val watch = SilenceWatch()
+        assertFalse(watch.play(Duration.ZERO, 60.seconds, rendered = { it * 12L }))
+        assertEquals(Duration.ZERO, watch.silence)
+    }
+
+    @Test
+    fun `no audio track chosen while the stream carries one is silent after 5 s of film`() {
+        val watch = SilenceWatch()
+        assertFalse(watch.play(Duration.ZERO, 4.seconds, selected = false, rendered = { 0 }))
+        assertTrue(watch.play(4.seconds, 2.seconds, selected = false, rendered = { 0 }))
+    }
+
+    @Test
+    fun `an audio track chosen whose output takes nothing is silent too`() {
+        val watch = SilenceWatch()
+        assertTrue(watch.play(Duration.ZERO, 6.seconds, rendered = { 0 }))
+    }
+
+    @Test
+    fun `an output that took the audio ahead and takes nothing for a while is not silent`() {
+        // A large output buffer: everything taken at once, then nothing for seconds; the audio is the clock.
+        val watch = SilenceWatch()
+        assertFalse(watch.play(Duration.ZERO, 20.seconds, rendered = { 300 }))
+    }
+
+    @Test
+    fun `a pause, a wait or a jump count for nothing`() {
+        val watch = SilenceWatch()
+        watch.play(Duration.ZERO, 3.seconds, selected = false, rendered = { 0 })
+        // Paused for a minute: the position stands still.
+        repeat(240) { assertFalse(watch.sample(SilenceWatch.Sample(3.seconds, false, true, false, 0))) }
+        // A jump of ten minutes.
+        assertFalse(watch.sample(SilenceWatch.Sample(10.seconds * 60, true, true, false, 0)))
+        assertTrue(watch.silence < SilenceWatch.SILENT_AFTER)
+    }
+
+    @Test
+    fun `a stream without an audio track the device plays is never silent here`() {
+        val watch = SilenceWatch()
+        assertFalse(watch.play(Duration.ZERO, 60.seconds, selected = false, rendered = { 0 }, expected = false))
+    }
+
+    @Test
+    fun `sound that comes starts the count again, and so does a reset`() {
+        val watch = SilenceWatch()
+        watch.play(Duration.ZERO, 4.seconds, rendered = { 0 })
+        watch.play(4.seconds, 1.seconds, rendered = { 1L + it })
+        assertEquals(Duration.ZERO, watch.silence)
+        // The audio track no longer chosen: silence again.
+        watch.play(5.seconds, 4.seconds, selected = false, rendered = { 0 })
+        watch.reset()
+        assertFalse(watch.play(9.seconds, 4.seconds, rendered = { 0 }))
     }
 }

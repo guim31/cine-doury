@@ -116,6 +116,9 @@ object PlayerPreview {
     const val STILL = "player-still"
     const val RETRY = "player-retry"
 
+    /** « Aucun son ne sort », on the picture (`SPEC.md` § 4.38). */
+    const val NO_SOUND = "player-no-sound"
+
     /** The position over the progress bar, read from outside by `:benchmark` (the optimised APK plays). */
     const val POSITION = "player-position"
     const val ERROR = "player-error"
@@ -383,6 +386,17 @@ fun PlayerScreen(
                 text = stringResource(R.string.player_reconnecting),
                 icon = CineIcons.Retry,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = CineSpacing.safeVertical + CineSpacing.s),
+            )
+        } else if (state.silent && state.error == null) {
+            // A picture without sound says so (`SPEC.md` § 4.38).
+            StatusPill(
+                text = stringResource(R.string.player_no_sound),
+                icon = CineIcons.Volume,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = CineSpacing.safeVertical + CineSpacing.s)
+                        .testTag(PlayerPreview.NO_SOUND),
             )
         }
         Corner(state, actions, sources, Modifier.align(Alignment.BottomEnd), panelOpen = panel != null)

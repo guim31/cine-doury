@@ -181,7 +181,11 @@
     <string name="mobile_settings_wifi">Quality on Wi-Fi</string>
     <string name="mobile_settings_mobile">Quality on the mobile network</string>
     <string name="mobile_settings_quality_detail">By default, at the start of each playback</string>
-    <!-- An audio output that went away (SPEC.md § 4.38). -->
+    <!-- A picture without sound (SPEC.md § 4.38). -->
+    <string name="player_no_sound">No sound is playing. Change the audio track, or start playback again.</string>
+    <string name="info_sound">Sound out</string>
+    <string name="info_sound_unselected">None: no audio track chosen</string>
+    <string name="info_sound_not_taken">None: the audio output takes nothing</string>
     <string name="info_audio_replays">Audio output lost</string>
     <plurals name="info_audio_replays_value">
         <item quantity="one">Stream started again once on a new player</item>

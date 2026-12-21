@@ -239,7 +239,13 @@ fun PlayerState.infoLines(snapshot: PlayerSnapshot): List<Pair<String, String>> 
         (audio?.let { stringResource(R.string.info_audio_value, it.codec, it.channels, it.sampleRate) } ?: none)
     lines += stringResource(R.string.info_passthrough) to
         stringResource(if (audio?.passthrough == true) R.string.info_passthrough_on else R.string.info_passthrough_off)
-    // The stream played again after its audio output went away (`SPEC.md` § 4.38).
+    // A picture without sound, and the stream played again after its audio output went away (`SPEC.md` § 4.38).
+    if (silent) {
+        lines += stringResource(R.string.info_sound) to
+            stringResource(
+                if (snapshot.audioSelected) R.string.info_sound_not_taken else R.string.info_sound_unselected,
+            )
+    }
     if (audioReplays > 0) {
         lines += stringResource(R.string.info_audio_replays) to
             pluralStringResource(R.plurals.info_audio_replays_value, audioReplays, audioReplays)

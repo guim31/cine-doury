@@ -55,8 +55,8 @@ import kotlin.time.toJavaDuration
 /**
  * The audio output that goes away and the picture without sound, through the view model of the player
  * (`SPEC.md` § 4.38): the same stream played again on a new player, without asking the server, twice at
- * most; then the fallback with the audio encoded again, on a new player too. A missing decoder still
- * falls back at once (L5).
+ * most; then the fallback with the audio encoded again, on a new player too; a picture without sound
+ * played again, then said on the screen. A missing decoder still falls back at once (L5).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = TV_1080P)
@@ -227,6 +227,59 @@ class AudioOutputReplayTest {
         waitUntil("the fallback played") { fake.loads.size == 2 }
         assertEquals(1, players.made.distinct().size)
         assertEquals(0, model.state.value.audioReplays)
+    }
+
+    @Test
+    fun `a picture without sound is played again on a new player, then said on the screen`() {
+        play(film)
+        // The stream carries audio the device plays; none is chosen.
+        silent(fake)
+        playFor(6.seconds)
+        waitUntil("the first replay") { players.made.size == 2 && fake.loads.size == 1 }
+        assertTrue(lines.any { "picture without sound" in it && "no audio track chosen" in it }, "$lines")
+        silent(fake)
+        playFor(6.seconds)
+        waitUntil("the second replay") { players.made.size == 3 && fake.loads.size == 1 }
+        silent(fake)
+        playFor(6.seconds)
+        waitUntil("the screen says it") { model.state.value.silent }
+        assertEquals(3, players.made.size, "played again past the bound")
+        assertTrue(lines.any { it.startsWith("audio silent:") }, "$lines")
+        // Sound at last: the notice goes.
+        fake.audioSelected = true
+        fake.audioRendered = 12
+        playFor(1.seconds)
+        assertFalse(model.state.value.silent)
+    }
+
+    @Test
+    fun `sound going out is never silent, and a pause counts for nothing`() {
+        play(film)
+        fake.audioExpected = true
+        fake.audioSelected = true
+        fake.audioRendered = 40
+        playFor(20.seconds)
+        assertEquals(1, players.made.size)
+        assertFalse(model.state.value.silent)
+        silent(fake)
+        fake.playing = false
+        repeat(80) { advance(PlayerViewModel.TICK) }
+        assertEquals(1, players.made.size)
+    }
+
+    private fun silent(player: FakeVideoPlayer) {
+        player.audioExpected = true
+        player.audioSelected = false
+        player.audioRendered = 0
+    }
+
+    /** The film plays for [time], one tick of the view model at a time. */
+    private fun playFor(time: Duration) {
+        repeat((time / PlayerViewModel.TICK).toInt()) {
+            val player = fake
+            if (player.playing) player.position += PlayerViewModel.TICK
+            advance(PlayerViewModel.TICK)
+        }
     }
 
     private fun advance(time: Duration) = shadowOf(Looper.getMainLooper()).idleFor(time.toJavaDuration())

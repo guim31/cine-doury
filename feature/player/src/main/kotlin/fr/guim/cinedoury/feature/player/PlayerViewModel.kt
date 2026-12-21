@@ -35,6 +35,7 @@ import fr.guim.cinedoury.core.model.PlayerSettings
 import fr.guim.cinedoury.core.model.QualityGovernor
 import fr.guim.cinedoury.core.model.SegmentAction
 import fr.guim.cinedoury.core.model.SeriesTracks
+import fr.guim.cinedoury.core.model.SilenceWatch
 import fr.guim.cinedoury.core.model.StillWatching
 import fr.guim.cinedoury.core.model.StreamType
 import fr.guim.cinedoury.core.model.TrackPreselection
@@ -186,6 +187,9 @@ class PlayerViewModel(
     /** The lost connection (N) and the playback that no longer moves (Q), `SPEC.md` § 4.29. */
     private val watch = PlaybackWatch()
 
+    /** A picture that moves without sound (`SPEC.md` § 4.38). */
+    private val silence = SilenceWatch()
+
     /** How many times the stream was played again on a new player after its audio output went away. */
     private var replays = 0
 
@@ -316,6 +320,7 @@ class PlayerViewModel(
         asking = null
         choice = null
         watch.reset()
+        silence.reset()
         logDecision(item, stream, fallback = false, state.settings.directPlay == DirectPlayMode.Forced)
         player.load(stream, start, selection?.audioIndex, selection?.subtitleIndex)
         if (!request.trailer) {
@@ -596,7 +601,8 @@ class PlayerViewModel(
         val asked = ++generation
         asking = asked
         choice = null
-        local.update { it.copy(audioReplays = replays) }
+        silence.reset()
+        local.update { it.copy(audioReplays = replays, silent = false) }
         AudioLog.line(
             "replay $replays/${PlaybackFallback.REPLAYS}: $reason · same stream " +
                 "${stream.method} ${stream.container.orEmpty()} at $at, on a new player",
@@ -684,6 +690,7 @@ class PlayerViewModel(
         fellBack = false
         tsSegments = false
         replays = 0
+        silence.reset()
         lastSkipped = null
         nextDismissed = false
         countdown = Duration.ZERO
@@ -787,6 +794,51 @@ class PlayerViewModel(
         if (left != null && !left.isPositive() && PlaybackRules.countdownStartsNext(state.segments)) autoplay()
         adaptQuality(snapshot)
         if (verdict.stalled && state.error == null) stalled(snapshot, verdict)
+        listen(snapshot)
+    }
+
+    /**
+     * A picture that moves without sound (`SPEC.md` § 4.38): played again on a new player, as after an
+     * audio output that went away; when it stays silent, the screen says so (and « Informations »),
+     * rather than a picture without sound that nothing explains.
+     */
+    private fun listen(snapshot: PlayerSnapshot) {
+        val state = local.value
+        val silent =
+            silence.sample(
+                SilenceWatch.Sample(
+                    position = snapshot.position,
+                    playing = snapshot.playing,
+                    expected = snapshot.audioExpected,
+                    selected = snapshot.audioSelected,
+                    rendered = snapshot.audioRendered,
+                ),
+            )
+        if (!silent) {
+            if (state.silent && !silence.silence.isPositive()) local.update { it.copy(silent = false) }
+            return
+        }
+        if (state.error != null || asking != null || state.silent) return
+        val stream = state.stream ?: return
+        val audio = snapshot.audio
+        val chosen =
+            if (snapshot.audioSelected) {
+                "audio track chosen, ${snapshot.audioRendered} buffers out"
+            } else {
+                "no audio track chosen"
+            }
+        val detail =
+            "no sound for ${silence.silence.inWholeSeconds} s of film: $chosen" +
+                " · ${audio?.codec ?: "no audio format"}, decoder ${audio?.decoder}" +
+                " · ${stream.method} ${stream.container.orEmpty()} at ${snapshot.position}"
+        if (elapsed - replayedAt > REPLAY_WINDOW) replays = 0
+        if (replays < PlaybackFallback.REPLAYS) {
+            replay("picture without sound, $detail")
+        } else {
+            AudioLog.line("silent: $detail · told on the screen")
+            FailureLog.warn("Player: $detail")
+            local.update { it.copy(silent = true) }
+        }
     }
 
     /** One step of [watch]: a phone without a network waits for it on purpose (M2). */
@@ -1106,6 +1158,7 @@ class PlayerViewModel(
             )
         }
         watch.reset()
+        silence.reset()
         val target = if (renew) renewPlayer(local.value.item, stream, "audio output lost, fallback") else player
         target.load(stream, now, choice.audioIndex, choice.subtitleIndex)
         // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
