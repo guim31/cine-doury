@@ -52,6 +52,14 @@ interface VideoPlayer {
     /** Where playback is, what it reads, and how well (for the information screen). */
     fun snapshot(): PlayerSnapshot
 
+    /**
+     * After the audio output went away ([fr.guim.cinedoury.core.model.PlaybackFailure.AudioOutput]):
+     * waits until the outputs of the device stay as they are and the amplifier takes again the format it
+     * was sent, a few seconds at most (`SPEC.md` § 4.38). Says what it saw, for the log. Still answers
+     * once the player is released.
+     */
+    suspend fun awaitAudioOutput(): String = "no wait"
+
     fun release()
 }
 

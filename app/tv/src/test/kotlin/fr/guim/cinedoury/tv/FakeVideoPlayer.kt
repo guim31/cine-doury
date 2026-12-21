@@ -37,6 +37,9 @@ class FakeVideoPlayer : VideoPlayer {
     /** Whether the tracks asked for are in the stream (direct play), or need another stream. */
     var tracksInStream = true
 
+    /** How many times the view model waited for the audio output to come back. */
+    var audioWaits = 0
+
     override val player: Player? = null
     override val events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 8)
 
@@ -86,6 +89,11 @@ class FakeVideoPlayer : VideoPlayer {
             failingLoads = failingLoads,
             lastLoadError = lastLoadError,
         )
+
+    override suspend fun awaitAudioOutput(): String {
+        audioWaits++
+        return "output back (fake)"
+    }
 
     override fun release() {
         released = true

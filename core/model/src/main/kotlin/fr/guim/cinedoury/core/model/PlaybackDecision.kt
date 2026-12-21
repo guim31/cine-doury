@@ -164,6 +164,13 @@ enum class PlaybackFailure {
     /** The server refused or failed (4xx, 5xx). */
     Server,
 
+    /**
+     * The audio output went away under the player (Media3 5xxx): the HDMI output that the Shield unplugs
+     * and plugs again at each change of the mode of the screen, an amplifier that restarts. The stream
+     * is fine: the same one is played again once the output is back ([FallbackAction.Replay]).
+     */
+    AudioOutput,
+
     /** Nothing moves, without an error: no progress and no load for [PlaybackWatch.STALL] (Q). */
     Stalled,
 
@@ -178,6 +185,12 @@ enum class FallbackAction {
     /** Ask the server again for the same stream in MPEG-TS segments, at the same position (G, M2). */
     TsSegments,
 
+    /**
+     * Play the same stream again, at the same position, on a new player, once the audio output is back
+     * ([PlaybackFailure.AudioOutput], `SPEC.md` § 4.38).
+     */
+    Replay,
+
     /** Show the error, with « Réessayer ». */
     ShowError,
 }
@@ -186,9 +199,13 @@ enum class FallbackAction {
  * The rule of fallback (`SPEC.md` § 4.11): a file played as it is (direct play or remux) that the
  * device cannot decode or read is asked again of the server, transcoded, at the same position and
  * without an error screen, once. Any other failure, and a transcoded stream that fails, show the
- * error.
+ * error. An audio output that went away is not a file the device cannot play (`SPEC.md` § 4.38): the
+ * same stream is played again first, [REPLAYS] times at most; only then is it a failure of the audio.
  */
 object PlaybackFallback {
+    /** How many times a stream is played again after its audio output went away, before the fallback. */
+    const val REPLAYS = 2
+
     fun next(
         method: PlayMethod,
         failure: PlaybackFailure,
@@ -207,11 +224,17 @@ object PlaybackFallback {
         stream: PlaybackStream,
         failure: PlaybackFailure,
         tsTried: Boolean,
+        replaysLeft: Int = 0,
     ): FallbackAction =
-        if (!tsTried && failure == PlaybackFailure.Format && stream.fmp4Segments) {
-            FallbackAction.TsSegments
-        } else {
-            next(stream.method, failure)
+        when {
+            failure == PlaybackFailure.AudioOutput && replaysLeft > 0 -> FallbackAction.Replay
+
+            !tsTried && failure == PlaybackFailure.Format && stream.fmp4Segments -> FallbackAction.TsSegments
+
+            // The output went away again and again: the audio of this stream is the problem (L5).
+            failure == PlaybackFailure.AudioOutput -> next(stream.method, PlaybackFailure.Decoder)
+
+            else -> next(stream.method, failure)
         }
 
     /**
