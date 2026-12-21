@@ -39,6 +39,7 @@ son domaine :
 | Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
 | Saison et « Pas pour moi » (06/12/2026, demandé par le mainteneur) : F1, rangée de saison sur l'accueil (Noël, Halloween ; étiquettes TMDb mesurées sur le Jellyfin de test), personnalisable, et une tuile de saison dans « Ce soir » ; F2, « Pas pour moi » écarte un titre de « Ce soir », gardé sur le serveur (`Likes`), « Annuler » et « Ne plus l'écarter » ; base Room en version 7 | en revue (§ 4.36 ; captures dans `docs/screenshots/saison-pas-pour-moi/`, numéros 280 à 287) | [#32](https://github.com/guim31/cine-doury/pull/32) |
 | AAC multicanal réduit en stéréo (19/12/2026, Shield en Android 11 sur ampli 5.1) : le décodeur rend tous les canaux sous l'API 32, deux avec « Sortie stéréo forcée » ; canaux décodés dans « Informations » | en revue (§ 4.37) | — |
+| Série muette après un changement de mode (21/12/2026, Shield en 1.1.1 sur ampli HDMI) : A, une sortie audio coupée sous le passthrough (HDMI débranché par la Shield à chaque changement de mode) rejoue le même flux sur un lecteur neuf, après le retour de la sortie, avant tout repli ; B, jamais le même lecteur après une perte de la sortie, image muette détectée, relancée puis dite ; journal `audio …` | en revue (§ 4.38) | — |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -778,12 +779,14 @@ audio (la vidéo est copiée). La **raison** vient de `TranscodeReasons=` dans l
 (`TranscodeReason`, montrée en clair par l'écran d'informations). Un flux HLS de Jellyfin couvre
 toute la durée : le lecteur se place lui-même à la position de départ.
 
-**Repli** (`PlaybackFallback`) : une erreur de **décodage** (codes Media3 4xxx, piste audio 5xxx,
-ou aucune piste vidéo — ou audio — prise en charge par un décodeur) ou de **format** (3xxx) pendant
+**Repli** (`PlaybackFallback`) : une erreur de **décodage** (codes Media3 4xxx, ou aucune piste vidéo
+— ou audio — prise en charge par un décodeur ni par l'ampli) ou de **format** (3xxx) pendant
 une lecture directe ou un remux redemande le flux au serveur, sans lecture directe, **à la même
 position**, sans écran d'erreur, une fois ; l'écran d'informations dit « Lecture directe impossible,
 transcodage : <erreur> ». Toute autre erreur, ou un transcodage qui échoue, montre l'erreur (deux
-phrases, « Réessayer » qui repart de la position). **Réseau** : les chargements sont réessayés
+phrases, « Réessayer » qui repart de la position). Une erreur de la **piste audio** (5xxx) est la sortie
+audio qui disparaît, pas un fichier illisible : le même flux est d'abord rejoué sur un lecteur neuf,
+deux fois au plus, avant ce repli (§ 4.38). **Réseau** : les chargements sont réessayés
 (20 fois, jusqu'à 5 s d'écart, ≈ 90 s) pendant que la mémoire tampon (30 à 90 s, au plus 40 % du tas de l'appli : R, § 4.29) joue ;
 après 3 s d'attente **avec des chargements en échec**, « Connexion au serveur perdue. Nouvel essai en
 cours… » s'affiche (§ 4.29) ; une lecture qui n'avance plus s'arrête sur une erreur au bout
@@ -3265,6 +3268,105 @@ PCM), mais l'ampli n'y voit que **deux canaux** (FL/FR, Dolby PLII Movie) : pas 
 - **Preuves** : `DecoderChannelsTest` (clés sous l'API 32, rien dès l'API 32, stéréo forcée partout,
   canaux d'un masque), `PlaybackProfilesTest` (Shield sans passthrough : 8 canaux). **Non prouvé** :
   l'effet sur la Shield (aucun émulateur ne réduit l'AAC ainsi ; test réel après fusion).
+
+### 4.38 Série muette après un changement de mode, sur la Shield (21/12/2026)
+
+Constat réel (1.1.1, Shield Android 11 en HDMI sur un ampli qui prend AC3 et E-AC3, réglages par défaut :
+passthrough de tous les formats, « Fréquence d'images adaptée ») : un MKV H.264 1080p 25 i/s à une seule
+piste **E-AC3 2.0** se lit sans aucun son, cinq fois sur cinq. Diagnostic de l'orchestrateur (`adb logcat`,
+journaux du serveur) : deux défauts enchaînés.
+
+**A. Une sortie audio coupée n'est pas un format illisible.**
+
+- **Cause** : à chaque changement de mode de l'écran (59,94 → 25 Hz), la Shield débranche puis rebranche
+  sa sortie audio HDMI (30 ms d'écart) une seconde plus tard environ. Une piste PCM y survit ; une piste
+  envoyée telle quelle à l'ampli meurt (`AudioTrack write failed: -6`, `DEAD_OBJECT`). Media3 réessaie
+  aussitôt (« Recoverable renderer error ») alors que la sortie ne déclare plus l'E-AC3, et ne trouve pas
+  de décodeur (`-49999`) : il rapporte la 5002, la -49999 supprimée dedans, ou, selon le moment (la reprise
+  a pu passer par « prêt »), la 4001 seule. `PlaybackErrors` la classait en « décodeur », et le repli de L5
+  passait au transcodage. Et pendant la reprise, la liste des pistes change (l'E-AC3 n'est plus pris) :
+  `DecoderCheck` signalait « pas de décodeur » **avant** l'erreur elle-même (vu sous Robolectric). C'est une
+  course : les fichiers AC3 et E-AC3 de la veille ont créé leur piste après le rebranchement.
+- **Choix : réparer plutôt que prévenir.** Attendre la sortie avant chaque lecture qui change de mode
+  retarderait toutes les lectures sur toutes les télés (rien ne dit si, ni quand, la sortie se coupera),
+  et ne couvrirait pas les autres coupures (ampli rallumé, changement d'entrée, CEC). Le changement de mode
+  reste actif par défaut.
+- **Correctif** :
+  - `PlaybackFailure.AudioOutput` : une erreur de la piste audio (5xxx), ou dont une cause ou une erreur
+    supprimée l'est ; et « pas de décodeur » pour un format que l'ampli a pris pendant ce flux
+    (`ExoVideoPlayer`). `DecoderCheck` ne juge les pistes qu'avant le premier « prêt » du flux : un
+    changement de pistes en cours de lecture n'est pas un décodeur absent ; mais un format que l'ampli a
+    pris pendant ce flux et ne prend plus est la sortie perdue (Media3, en réessayant, peut laisser la
+    piste de côté sans erreur : l'image continuerait sans son).
+  - `FallbackAction.Replay` : le même flux, à la même position, sans redemander le serveur, sur un
+    **lecteur neuf**, après le retour de la sortie. `AudioOutputWatch` (rappel `AudioDeviceCallback` posé
+    dès la création du lecteur, d'où la sortie retirée juste avant l'erreur) attend que plus aucune sortie
+    n'aille ni ne vienne depuis 1 s et que l'ampli prenne de nouveau le format (`AudioCapabilities`), 5 s
+    au plus. Deux fois au plus (`PlaybackFallback.REPLAYS`), compte remis à zéro 2 min après la dernière.
+    Ensuite seulement, le repli de L5 : transcodage, son réencodé.
+  - Le décodeur vraiment absent (ni décodeur ni ampli pour la piste, dès la préparation) reste un échec du
+    décodeur : repli immédiat, inchangé.
+
+**B. Un repli ne joue jamais sans son.**
+
+- **Constat** : le flux de repli (fMP4 AAC comme TS MP3) se lisait en image seule : aucun décodeur audio
+  initialisé, aucune piste active dans AudioFlinger, la vidéo avançant.
+- **Vérifié, écarté** :
+  - le serveur : le repli d'un MKV identique (H.264 25 i/s, E-AC3 2.0 384 kb/s) demandé au Jellyfin 12.3 de
+    test avec le profil de la Shield, `allowDirect` et `allowAudioStreamCopy` à faux : chaque segment fMP4
+    et TS porte un AAC 2.0 48 kHz, horodaté avec la vidéo (ffprobe) ;
+  - `PesReader: Unexpected start code prefix` deux fois par segment TS : bruit de Media3. À la fin de chaque
+    segment, `canConsumeSynthesizedEmptyPusi` relit l'en-tête PES, déjà remplacé par les octets du PTS
+    (0x31… pour la vidéo, PTS et DTS ; 0x21… pour l'audio). Le même TS sous Robolectric donne les mêmes
+    avertissements, deux par segment, et le son. Rien ne saute d'octets (la marge n'existe pas sur la TV) ;
+  - la surcharge de piste du MKV : `load` efface les surcharges et `applyAudio` ne touche pas à un flux
+    transcodé (Media3 n'applique d'ailleurs pas une surcharge dont le groupe est absent) ;
+  - la logique de Media3 et de l'appli : la séquence exacte (passthrough E-AC3, sortie HDMI retirée par les
+    profils directs d'Android, `DEAD_OBJECT`, reprise, échec, repli sur le **même** lecteur), rejouée par le
+    vrai ExoPlayer de l'appli sous Robolectric : la piste AAC du repli est choisie, décodée et prise par la
+    sortie, que la sortie revienne avant, pendant ou jamais.
+- **Cause** : ce qui reste est sous Media3, dans Android : la piste `AudioTrack` tuée et sa libération
+  asynchrone, le récepteur des capacités audio attaché à la sortie HDMI disparue ; Robolectric ne le simule
+  pas, et seule la Shield le montre. **Non prouvé** : ce mécanisme exact ; **prouvé** : un lecteur neuf
+  n'hérite de rien.
+- **Correctif** : après une perte de la sortie audio, **jamais le même lecteur** : la relance (A) comme le
+  repli se font sur un lecteur neuf (`PlayerViewModel.renewPlayer`), l'ancien libéré, ses événements
+  ignorés.
+- **Invariant et garde-fou** : `SilenceWatch` (`:core:model`). Quand le flux porte une piste audio que
+  l'appareil lit (`DecoderCheck.plays`), une image qui avance de 5 s de film sans piste audio choisie, ou
+  sans que la sortie ait pris un seul tampon audio depuis le début du flux (compteur de rendu de Media3),
+  est muette ; une pause, une attente ou un saut ne comptent pas (une fois le son parti, l'audio est
+  l'horloge : s'il s'arrête, l'image aussi). Le flux est alors relancé sur un lecteur neuf (même borne que
+  A) ; s'il reste muet, « Aucun son ne sort. Changez de piste audio, ou relancez la lecture. » s'affiche
+  (pastille en haut sur la TV, indication sur le téléphone), et « Informations » dit « Son en sortie :
+  aucun » et pourquoi, et « Sortie audio perdue : flux relancé N fois ».
+
+**Journal** (`adb logcat -s CineDoury`, lignes `audio …`, une par décision, l'essentiel sur chacune : le
+tampon de la Shield est court) : `audio output removed: HDMI`, `added` ; `audio track: passthrough
+audio/eac3 · DirectPlay mkv` ou `PCM 2 ch from audio/mp4a-latm, decoder …` (une fois par flux) ;
+`audio error: AudioOutput · ERROR_CODE_AUDIO_TRACK_WRITE_FAILED (5002): … ← WriteException: AudioTrack
+write failed: -6 (also: … [-49999] …) · DirectPlay mkv · passthrough audio/eac3 · HDMI removed 0.10 s ago,
+HDMI added 0.07 s ago` ; `audio replay 1/2: …`, puis `audio replay 1: output back after 0.95 s (…)` ;
+`audio fallback: transcoding, audio encoded again, on a new player · …` ; `audio silent: no sound for 5 s
+of film: no audio track chosen · … · told on the screen`.
+
+**Preuves** : `PlaybackErrorsTest` (5002 avec la -49999 supprimée, 4001 avec une 5002 derrière, 5001 :
+sortie ; -49999 seule : décodeur) ; `AudioOutputLossTest` de `:core:model` (règle bornée, `SilenceWatch` :
+pause, saut, sortie qui a tout pris d'avance) ; `AudioOutputLossTest` de `:core:playback` (vrai ExoPlayer
+sous Robolectric, décodeurs factices sans E-AC3, sortie HDMI simulée par les profils directs d'Android,
+médias faits par le test : trames E-AC3 et WAV ; passthrough tué → `AudioOutput`, aucun « pas de
+décodeur » ; le flux suivant entendu sur le même lecteur et sur un neuf ; sans ampli ni décodeur : échec du
+décodeur) ; `AudioOutputReplayTest` (modèle de vue : relance sur lecteur neuf sans redemander le serveur,
+événements de l'ancien ignorés, repli après deux relances sur lecteur neuf, décodeur absent toujours repli
+immédiat, image muette relancée deux fois puis dite) ; `AudioFallbackOnDeviceTest` sur l'émulateur de la CI
+(API 30, et 34 en CI complète ; `ci/emulator-audio.sh`, film « Ressac » ajouté au Jellyfin le temps du job,
+journal dans `emulator-audio-logcat.txt`) : sortie tuée sous un premier flux, puis repli HLS fMP4 et TS du
+serveur entendu (piste choisie, tampons pris, jamais muet), sur le même lecteur et sur un neuf, avec la
+pile audio d'Android. **Non prouvé** : l'effet sur la Shield (après fusion : ce MKV doit jouer avec le son,
+et le journal montrer `audio output removed`, puis `audio replay 1/2`).
+
+Passthrough AC3, E-AC3, DTS et PCM multicanal du § 4.37 : inchangés (même renderer, même sortie ;
+l'enveloppe de la sortie ajoutée pour les tests est l'identité dans l'appli).
 
 ## 5. Tests et CI
 

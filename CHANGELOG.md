@@ -6,6 +6,16 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+Lecteur (les deux applis) :
+
+- **Plus de film muet après un changement de fréquence de l'écran** (Shield sur ampli) : quand la sortie
+  HDMI se coupe un instant sous un son envoyé tel quel à l'ampli (E-AC3, AC3, DTS), la lecture reprend
+  le même fichier au même endroit dès que la sortie est revenue, au lieu de passer au transcodage. Si la
+  sortie se coupe encore, le serveur convertit le son, sur un lecteur neuf.
+- **Une image qui avance sans son le dit** : après deux relances, « Aucun son ne sort » s'affiche, et
+  « Informations » dit pourquoi (aucune piste audio choisie, ou la sortie ne prend rien) et combien de
+  fois la sortie audio a été perdue.
+
 ## 1.1.1 — 19/12/2026
 
 Notes de version : [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md).
