@@ -3403,11 +3403,10 @@ directe.
   le message avec l'HDMI qui part puis revient ne met pas la TV en pause, la lecture continue ; un casque
   filaire branché et le téléphone mettent en pause ; un casque Bluetooth retiré 1 s avant le message met en
   pause, retiré plus de 3 s avant non (`NoisyWatch` seul, sur une horloge du test : sous Robolectric,
-  l'horloge système saute pendant que le lecteur tourne) ; la règle, sortie par sortie. Sur l'émulateur TV de la CI (`ci/emulator-audio.sh`, API 30, et 34 en CI complète), le message,
-  protégé, est envoyé en root (`adb root`, `am broadcast`) pendant qu'un film au son réencodé en AAC joue :
-  il est ignoré et le film continue (`AudioFallbackOnDeviceTest.aNoisyBroadcastNeverPausesTheTv`). Sans
-  root sur l'image, l'étape le dit et passe. **Non faisable sur l'émulateur** : le changement de mode
-  lui-même (une seule définition d'écran) ; **non prouvé** : l'effet sur la Shield.
+  l'horloge système saute pendant que le lecteur tourne) ; la règle, sortie par sortie. **Non faisable sur
+  l'émulateur de la CI** : le message est protégé (ni le shell ni l'appli ne peuvent l'envoyer, et l'image
+  `android-tv` refuse `adb root` : essayé sur ce jalon), et l'émulateur n'a qu'une définition d'écran (pas
+  de changement de mode). **Non prouvé** : l'effet sur la Shield.
 
 **D. « Lecture/pause » au centre, et le focus dessus (22/12/2026).**
 

@@ -291,7 +291,15 @@ class Couch:
                     chain.append(node.get("resource-id"))
                 node = s.parents.get(node)
         focus = " < ".join(chain) if root is not None else "(écran illisible : lecteur ou animation)"
-        return f"      journal : {' · '.join(events) or '(rien)'}\n      focus : {focus or '(aucune étiquette)'}"
+        # The other lines of the app (player created or released, audio, failures): the artefact of the
+        # job may not be at hand, its log is.
+        app = d.adb("logcat", "-d", "-v", "time", "-s", "CineDoury:V", check=False, timeout=30).splitlines()
+        app = [line[:220] for line in app if "): gesture " not in line and "CineDoury" in line][-12:]
+        lines = "\n".join(f"        {line}" for line in app) or "        (rien)"
+        return (
+            f"      journal : {' · '.join(events) or '(rien)'}\n      focus : {focus or '(aucune étiquette)'}\n"
+            f"      appli :\n{lines}"
+        )
 
     def screen_event(self, name):
         return lambda event: event == f"screen {name}"
