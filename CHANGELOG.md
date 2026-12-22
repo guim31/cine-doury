@@ -16,6 +16,15 @@ Lecteur (les deux applis) :
   « Informations » dit pourquoi (aucune piste audio choisie, ou la sortie ne prend rien) et combien de
   fois la sortie audio a été perdue.
 
+Lecteur (TV) :
+
+- **Une vidéo ne reste plus en pause au démarrage** : le changement de fréquence de l'écran ne met plus
+  la lecture en pause. Un casque (filaire, USB ou Bluetooth) qui se débranche la met toujours en pause.
+- **« Lecture/Pause » au centre** : le bouton est au milieu de l'écran, « Épisode précédent » et
+  « Épisode suivant » de part et d'autre, les autres boutons au bout de la rangée. Quand les commandes
+  apparaissent, il est sélectionné : OK met en pause. Après ← ou →, la barre reste sélectionnée pour
+  continuer à se déplacer dans le film.
+
 ## 1.1.1 — 19/12/2026
 
 Notes de version : [`docs/releases/v1.1.1.md`](docs/releases/v1.1.1.md).

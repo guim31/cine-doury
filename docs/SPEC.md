@@ -39,7 +39,7 @@ son domaine :
 | Relecture de l'interface de la 1.0.6 (06/12/2026) : U1, « Aléatoire » tiré une fois sur l'appareil ; U2, fiches de série rapides (saison affichée seule, bouton par `NextUp`, préférences gardées, 12 requêtes par hôte, accueil espacé et lectures partagées, filtres à la demande) ; U3, rangée en échec gardée et signalée ; U4, fin de lecture gardée sur la réponse du serveur ; U5, « vu » et favori de la fiche partout ; U6, onglets de saisons qui défilent ; U7, épisodes en échec dits ; U8, index des titres par profil ; U9, saut A–Z ; U10, cache de l'accueil hors du fil principal ; U11, spéciaux à leur place ; U12, profils de même initiale distingués, images des profils à jour ; mineurs | en revue (§ 4.35 ; captures dans `docs/screenshots/audit-interface/`) | — |
 | Saison et « Pas pour moi » (06/12/2026, demandé par le mainteneur) : F1, rangée de saison sur l'accueil (Noël, Halloween ; étiquettes TMDb mesurées sur le Jellyfin de test), personnalisable, et une tuile de saison dans « Ce soir » ; F2, « Pas pour moi » écarte un titre de « Ce soir », gardé sur le serveur (`Likes`), « Annuler » et « Ne plus l'écarter » ; base Room en version 7 | en revue (§ 4.36 ; captures dans `docs/screenshots/saison-pas-pour-moi/`, numéros 280 à 287) | [#32](https://github.com/guim31/cine-doury/pull/32) |
 | AAC multicanal réduit en stéréo (19/12/2026, Shield en Android 11 sur ampli 5.1) : le décodeur rend tous les canaux sous l'API 32, deux avec « Sortie stéréo forcée » ; canaux décodés dans « Informations » | en revue (§ 4.37) | — |
-| Série muette après un changement de mode (21/12/2026, Shield en 1.1.1 sur ampli HDMI) : A, une sortie audio coupée sous le passthrough (HDMI débranché par la Shield à chaque changement de mode) rejoue le même flux sur un lecteur neuf, après le retour de la sortie, avant tout repli ; B, jamais le même lecteur après une perte de la sortie, image muette détectée, relancée puis dite ; journal `audio …` | en revue (§ 4.38) | — |
+| Série muette après un changement de mode (21/12/2026, Shield en 1.1.1 sur ampli HDMI) : A, une sortie audio coupée sous le passthrough (HDMI débranché par la Shield à chaque changement de mode) rejoue le même flux sur un lecteur neuf, après le retour de la sortie, avant tout repli ; B, jamais le même lecteur après une perte de la sortie, image muette détectée, relancée puis dite ; journal `audio …` ; C (22/12/2026), le « noisy » du changement de mode ne met plus la TV en pause, un casque toujours ; D, « Lecture/pause » au centre de la rangée et focalisé à l'apparition des commandes | A et B validés sur la Shield (`1.1.1-essai.1`), C et D en revue (§ 4.38 ; captures dans `docs/screenshots/controles-centre/`, numéros 290 à 294) | [#37](https://github.com/guim31/cine-doury/pull/37) |
 
 *(Chaque jalon met à jour ce tableau et ajoute ses contrats au § 4.)*
 
@@ -875,7 +875,10 @@ taille des sous-titres ; sur la barre, ← → recherchent (pas de
 10 s, puis 30 s, 1, 2, 5 min, 6 répétitions de touche chacun), la vignette trickplay au-dessus, OK
 ou 1,2 s sans touche y va ; touches média : lecture, pause, lecture/pause, avance et retour rapides
 (recherche), suivant et précédent (épisode suivant ou précédent pour un épisode qui en a un, essai réel
-5 ; sinon chapitres), stop ; Info : écran d'informations. L'interface
+5 ; sinon chapitres), stop ; Info : écran d'informations. **Rangée de commandes** (22/12/2026, § 4.38 D) :
+« Lecture/pause » exactement au centre de l'écran, épisodes précédent et suivant collés à lui, options au
+bout de la rangée ; l'interface apparaît le focus sur « Lecture/pause » (OK, ↑ ↓), sur la barre quand un
+saut (← →) ou une avance rapide la montre ; ↑ depuis « Lecture/pause » mène à la barre. L'interface
 disparaît 4 s après la dernière touche pendant la lecture. Panneaux à droite, l'image visible :
 Audio | Sous-titres (deux colonnes), Qualité, Réglages, Chapitres ; en haut, la barre des
 sous-titres. L'écran reste allumé, la lecture
@@ -2914,7 +2917,8 @@ n'en fait aucune pour ses flux, et une adresse qui en ferait une n'irait pas plu
    est libéré (le serveur apprend l'arrêt) et repart où il était au retour de l'écran. Le téléphone
    garde son lecteur et sa marge.
 2. **Focus audio et casque** sur la TV comme sur le téléphone : un casque Bluetooth qui se coupe met en
-   pause au lieu d'envoyer le son à l'ampli.
+   pause au lieu d'envoyer le son à l'ampli. Sur la TV, seul un casque met en pause, jamais la sortie HDMI
+   (22/12/2026, § 4.38 C).
 3. **Écran allumé** pendant la lecture, le chargement et une pause de moins de 5 min ; plus sur « Vous
    êtes toujours là ? », sur une erreur, ni pendant une longue pause (`PlayerState.keepsScreenOn`).
 4. **Téléphone sur réseau mobile : deux canaux.** Media3 annonce 10 canaux PCM à un téléphone
@@ -3367,6 +3371,69 @@ et le journal montrer `audio output removed`, puis `audio replay 1/2`).
 
 Passthrough AC3, E-AC3, DTS et PCM multicanal du § 4.37 : inchangés (même renderer, même sortie ;
 l'enveloppe de la sortie ajoutée pour les tests est l'identité dans l'appli).
+
+**Validé sur la Shield** (`1.1.1-essai.1`, orchestrateur) : A et B, l'épisode E-AC3 joue avec le son ; journal
+`audio output removed: HDMI`, 5002, `audio replay 1/2`, sortie revenue en 0,61 s, lecteur neuf, lecture
+directe.
+
+**C. Le changement de mode ne met plus en pause (22/12/2026).**
+
+- **Constat** : une vidéo lancée reste parfois en pause, à relancer à la main. Dans le journal de la Shield,
+  **à chaque changement de mode de l'écran, Android diffuse `ACTION_AUDIO_BECOMING_NOISY`**, une seconde
+  avant de débrancher la sortie HDMI (`AudioService` retarde d'autant le débranchement d'une sortie de sa
+  liste « noisy », où figure l'HDMI). Or `ExoVideoPlayer` demandait à Media3 de le traiter
+  (`setHandleAudioBecomingNoisy(true)`, M2, amélioration 2) : Media3 met en pause à chaque fois. En E-AC3,
+  la relance de A sur un lecteur neuf le masquait ; en PCM (pas d'erreur, pas de relance), la lecture restait
+  en pause.
+- **Choix** : ne plus confier le « noisy » à Media3 et le décider soi-même (`NoisyWatch`, récepteur posé
+  par le lecteur), plutôt qu'une fenêtre autour du changement de mode : Android ne dit pas quelle sortie
+  s'en va, mais il ne la retire qu'une seconde plus tard, et le type des sorties suffit à trancher. Une
+  fenêtre aurait laissé passer le changement de mode fait par l'écran ou l'ampli, et ignoré un vrai casque
+  débranché au même moment.
+  - **Sur la TV** : pause seulement si un **casque** (filaire, USB, Bluetooth A2DP ou SCO, appareil
+    auditif, Bluetooth LE Audio) est branché, ou a été retiré dans les 3 dernières secondes (le message peut
+    arriver après le retrait, `AudioOutputWatch.removedWithin`) ; l'HDMI, un ampli, une enceinte, un DAC USB
+    ne mettent jamais en pause. Un casque Bluetooth qui se coupe met donc toujours en pause (M2,
+    amélioration 2).
+  - **Sur le téléphone** : chaque « noisy » met en pause, comme avant (le haut-parleur prendrait le relais).
+  - TV ou téléphone : `Util.isTv` de Media3 (mode d'interface de l'appareil).
+- **Journal** : une ligne par message, `audio noisy: TV · outputs HDMI · removed none · ignored` (ou
+  `paused`, `already paused`).
+- **Preuves** : `AudioOutputLossTest` de `:core:playback` (vrai ExoPlayer, son PCM d'un WAV lu en boucle) :
+  le message avec l'HDMI qui part puis revient ne met pas la TV en pause, la lecture continue ; un casque
+  filaire branché et le téléphone mettent en pause ; un casque Bluetooth retiré 1 s avant le message met en
+  pause, retiré plus de 3 s avant non (`NoisyWatch` seul, sur une horloge du test : sous Robolectric,
+  l'horloge système saute pendant que le lecteur tourne) ; la règle, sortie par sortie. Sur l'émulateur TV de la CI (`ci/emulator-audio.sh`, API 30, et 34 en CI complète), le message,
+  protégé, est envoyé en root (`adb root`, `am broadcast`) pendant qu'un film au son réencodé en AAC joue :
+  il est ignoré et le film continue (`AudioFallbackOnDeviceTest.aNoisyBroadcastNeverPausesTheTv`). Sans
+  root sur l'image, l'étape le dit et passe. **Non faisable sur l'émulateur** : le changement de mode
+  lui-même (une seule définition d'écran) ; **non prouvé** : l'effet sur la Shield.
+
+**D. « Lecture/pause » au centre, et le focus dessus (22/12/2026).**
+
+- **Constat** : à l'apparition des commandes, le focus allait sur la barre de progression, et la rangée de
+  boutons était centrée en bloc : « Lecture/pause » était le premier ou le deuxième bouton, nettement à
+  gauche. Pas intuitif à 3 m.
+- **Rangée** : deux moitiés de même largeur de part et d'autre de « Lecture/pause », qui est donc
+  **exactement au centre de l'écran** quels que soient les boutons ; « Épisode précédent » et « Épisode
+  suivant » collés à lui (un bouton d'écart, 24 dp), absents au premier et au dernier épisode ; les options
+  (chapitres, audio et sous-titres, taille des sous-titres, qualité, réglages, informations) **groupées au
+  bout de la rangée**, alignées sur le temps restant au-dessus. Choix plutôt qu'une répartition symétrique :
+  le geste le plus fréquent au milieu, les réglages ensemble et à part, dans le même ordre qu'avant ;
+  coupées en deux groupes, les options se liraient comme deux familles qu'elles ne sont pas. Place : même
+  en taille « Normale » (1 080 dp), il reste plus de 40 dp entre « Épisode suivant » et la première option.
+- **Focus à l'apparition** : sur « Lecture/pause » quand OK ou ↑ ↓ montrent l'interface (un deuxième OK met
+  donc en pause, comme sur la barre avant). **Exception gardée** : quand ← ou → (saut de 10 s), ou une touche
+  d'avance ou de retour rapide, montrent l'interface, le focus va sur la barre, pour continuer à se déplacer
+  dans le film. ↑ depuis « Lecture/pause » mène à la barre, ↓ depuis la barre à « Lecture/pause »
+  (`focusProperties`) ; ← → suivent l'ordre de la rangée. Un relâchement de OK arrivé sur le bouton juste
+  après l'apparition ne le déclenche pas (Compose 1.12 ne clique pas sans avoir vu l'appui).
+- TV seulement : le téléphone a déjà ses boutons au centre.
+- **Preuves** : `CenteredControlsTest` (focus sur « Lecture/pause » après OK et ↓, sur la barre après → et
+  l'avance rapide, ↑ ↓ ← → ; « Lecture/pause » au centre à 0,5 dp près pour un épisode entre deux, le premier,
+  le dernier, un film, une bande-annonce, épisodes collés) ; captures 290 à 294
+  (`docs/screenshots/controles-centre/`) et celles de l'interface du lecteur refaites (90, 91, 185, 195, 203,
+  221). Le geste 7 de `ci/couch-gestures.sh` part de « Lecture/pause » focalisé.
 
 ## 5. Tests et CI
 
