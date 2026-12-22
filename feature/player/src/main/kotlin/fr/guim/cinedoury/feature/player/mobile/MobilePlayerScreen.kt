@@ -127,6 +127,7 @@ object MobilePlayerTags {
     const val OFFLINE = "player-offline"
     const val JUMP = "player-jump"
     const val NOTICE = "player-quality-notice"
+    const val NO_SOUND = "player-no-sound"
 }
 
 /** What the screenshots open over the player (M2). */
@@ -458,7 +459,11 @@ fun MobilePlayerScreen(
                 touch = touch,
             )
         }
-        if (state.qualityReduced) QualityNotice(Modifier.align(Alignment.TopCenter))
+        if (state.qualityReduced) {
+            QualityNotice(Modifier.align(Alignment.TopCenter))
+        } else if (state.silent && state.error == null) {
+            NoSoundNotice(Modifier.align(Alignment.TopCenter))
+        }
         if (!locked) Pills(state, actions, controls, Modifier.align(Alignment.BottomEnd))
         if (locked && lockShown) {
             Unlock(
@@ -612,6 +617,16 @@ private fun QualityNotice(modifier: Modifier) {
         CineIcons.Quality,
         modifier.safeDrawingPadding().padding(top = CineSpacing.s).testTag(MobilePlayerTags.NOTICE),
         text = stringResource(R.string.mobile_player_quality_reduced),
+    )
+}
+
+/** « Aucun son ne sort », while the picture moves without sound (`SPEC.md` § 4.38). */
+@Composable
+private fun NoSoundNotice(modifier: Modifier) {
+    MobileGestureIndicator(
+        CineIcons.Volume,
+        modifier.safeDrawingPadding().padding(top = CineSpacing.s).testTag(MobilePlayerTags.NO_SOUND),
+        text = stringResource(R.string.player_no_sound),
     )
 }
 

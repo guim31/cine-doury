@@ -35,12 +35,14 @@ import fr.guim.cinedoury.core.model.PlayerSettings
 import fr.guim.cinedoury.core.model.QualityGovernor
 import fr.guim.cinedoury.core.model.SegmentAction
 import fr.guim.cinedoury.core.model.SeriesTracks
+import fr.guim.cinedoury.core.model.SilenceWatch
 import fr.guim.cinedoury.core.model.StillWatching
 import fr.guim.cinedoury.core.model.StreamType
 import fr.guim.cinedoury.core.model.TrackPreselection
 import fr.guim.cinedoury.core.model.TrackSelection
 import fr.guim.cinedoury.core.model.TrackTraits
 import fr.guim.cinedoury.core.model.UserData
+import fr.guim.cinedoury.core.playback.AudioLog
 import fr.guim.cinedoury.core.playback.NetworkMonitor
 import fr.guim.cinedoury.core.playback.PlaybackReporter
 import fr.guim.cinedoury.core.playback.PlayerEvent
@@ -184,6 +186,15 @@ class PlayerViewModel(
 
     /** The lost connection (N) and the playback that no longer moves (Q), `SPEC.md` § 4.29. */
     private val watch = PlaybackWatch()
+
+    /** A picture that moves without sound (`SPEC.md` § 4.38). */
+    private val silence = SilenceWatch()
+
+    /** How many times the stream was played again on a new player after its audio output went away. */
+    private var replays = 0
+
+    /** When the last of [replays] was ([elapsed]): a loss long after it has its own replays again. */
+    private var replayedAt = Duration.ZERO
     private var infoVisible = false
     private var finished = false
 
@@ -309,6 +320,7 @@ class PlayerViewModel(
         asking = null
         choice = null
         watch.reset()
+        silence.reset()
         logDecision(item, stream, fallback = false, state.settings.directPlay == DirectPlayMode.Forced)
         player.load(stream, start, selection?.audioIndex, selection?.subtitleIndex)
         if (!request.trailer) {
@@ -525,15 +537,31 @@ class PlayerViewModel(
             (event.stream == null || event.stream === stream)
     }
 
-    /** The fallback (`SPEC.md` § 4.11): once, to transcoding, at the same position, without a screen. */
+    /**
+     * The fallback (`SPEC.md` § 4.11): once, to transcoding, at the same position, without a screen. An
+     * audio output that went away plays the same stream again first, on a new player ([replay], § 4.38);
+     * when it keeps going away, the fallback has the audio encoded again, on a new player too: never the
+     * player whose audio track died.
+     */
     private fun failed(
         failure: PlaybackFailure,
         detail: String,
         track: StreamType? = null,
     ) {
         val stream = local.value.stream ?: return
-        val action = PlaybackFallback.next(stream, failure, tsTried = tsSegments)
-        if (action == FallbackAction.TsSegments) {
+        if (elapsed - replayedAt > REPLAY_WINDOW) replays = 0
+        val action =
+            PlaybackFallback.next(
+                stream,
+                failure,
+                tsTried = tsSegments,
+                replaysLeft =
+                    PlaybackFallback.REPLAYS - replays,
+            )
+        val lost = failure == PlaybackFailure.AudioOutput
+        if (action == FallbackAction.Replay) {
+            replay("audio output lost: $detail")
+        } else if (action == FallbackAction.TsSegments) {
             // fMP4 segments the player cannot read (G, M2): the same stream in MPEG-TS segments.
             tsSegments = true
             local.update { it.copy(fallback = detail) }
@@ -541,12 +569,64 @@ class PlayerViewModel(
         } else if (!fellBack && action == FallbackAction.Transcode) {
             fellBack = true
             // The decoder failed on this stream: copied into the segments, it would fail again (L5).
-            encoded = setOfNotNull(track?.takeIf { failure == PlaybackFailure.Decoder })
+            encoded = setOfNotNull(track?.takeIf { failure == PlaybackFailure.Decoder || lost })
+            if (track == StreamType.Audio) {
+                AudioLog.line(
+                    "fallback: transcoding, audio encoded again${if (lost) ", on a new player" else ""} · " +
+                        "${stream.method} ${stream.container.orEmpty()} · $failure",
+                )
+            }
             local.update { it.copy(fallback = detail) }
-            reload(allowDirect = false, keepOnFailure = false)
+            reload(allowDirect = false, keepOnFailure = false, renew = lost)
         } else {
             showError(PlayerError.Playback(failure, detail))
         }
+    }
+
+    /**
+     * The same stream again, at the same position, on a new player, once the audio output is back
+     * (`SPEC.md` § 4.38): the HDMI of the Shield goes away at each change of mode of the screen, and the
+     * track sent as it is to the amplifier dies with it; the file is fine. A new player, not the same one
+     * prepared again: nothing of the one whose audio track died is kept (its sink, its renderers, the
+     * outputs it knew).
+     */
+    private fun replay(reason: String) {
+        val player = player ?: return
+        val state = local.value
+        val stream = state.stream ?: return
+        replays++
+        replayedAt = elapsed
+        val at = player.snapshot().position.takeIf { it.isPositive() } ?: state.position
+        // What the dead player still says is no longer this stream's (L7).
+        val asked = ++generation
+        asking = asked
+        choice = null
+        silence.reset()
+        local.update { it.copy(audioReplays = replays, silent = false) }
+        AudioLog.line(
+            "replay $replays/${PlaybackFallback.REPLAYS}: $reason · same stream " +
+                "${stream.method} ${stream.container.orEmpty()} at $at, on a new player",
+        )
+        viewModelScope.launch {
+            val seen = player.awaitAudioOutput()
+            if (!stillWanted(asked, player) || local.value.error != null) return@launch
+            AudioLog.line("replay $replays: $seen")
+            val fresh = renewPlayer(local.value.item, stream, "audio output lost")
+            asking = null
+            watch.reset()
+            fresh.load(stream, at, local.value.audioIndex, local.value.subtitleIndex)
+            if (!screenStarted) fresh.pause()
+        }
+    }
+
+    /** A new player in place of the one there is (released), on the screen at once. */
+    private fun renewPlayer(
+        item: MediaItem,
+        stream: PlaybackStream,
+        why: String,
+    ): VideoPlayer {
+        releasePlayer(why)
+        return makePlayer(item, stream).also { surfacePlayer.value = it.player }
     }
 
     /**
@@ -609,6 +689,8 @@ class PlayerViewModel(
         val settings = local.value.settings
         fellBack = false
         tsSegments = false
+        replays = 0
+        silence.reset()
         lastSkipped = null
         nextDismissed = false
         countdown = Duration.ZERO
@@ -712,6 +794,51 @@ class PlayerViewModel(
         if (left != null && !left.isPositive() && PlaybackRules.countdownStartsNext(state.segments)) autoplay()
         adaptQuality(snapshot)
         if (verdict.stalled && state.error == null) stalled(snapshot, verdict)
+        listen(snapshot)
+    }
+
+    /**
+     * A picture that moves without sound (`SPEC.md` § 4.38): played again on a new player, as after an
+     * audio output that went away; when it stays silent, the screen says so (and « Informations »),
+     * rather than a picture without sound that nothing explains.
+     */
+    private fun listen(snapshot: PlayerSnapshot) {
+        val state = local.value
+        val silent =
+            silence.sample(
+                SilenceWatch.Sample(
+                    position = snapshot.position,
+                    playing = snapshot.playing,
+                    expected = snapshot.audioExpected,
+                    selected = snapshot.audioSelected,
+                    rendered = snapshot.audioRendered,
+                ),
+            )
+        if (!silent) {
+            if (state.silent && !silence.silence.isPositive()) local.update { it.copy(silent = false) }
+            return
+        }
+        if (state.error != null || asking != null || state.silent) return
+        val stream = state.stream ?: return
+        val audio = snapshot.audio
+        val chosen =
+            if (snapshot.audioSelected) {
+                "audio track chosen, ${snapshot.audioRendered} buffers out"
+            } else {
+                "no audio track chosen"
+            }
+        val detail =
+            "no sound for ${silence.silence.inWholeSeconds} s of film: $chosen" +
+                " · ${audio?.codec ?: "no audio format"}, decoder ${audio?.decoder}" +
+                " · ${stream.method} ${stream.container.orEmpty()} at ${snapshot.position}"
+        if (elapsed - replayedAt > REPLAY_WINDOW) replays = 0
+        if (replays < PlaybackFallback.REPLAYS) {
+            replay("picture without sound, $detail")
+        } else {
+            AudioLog.line("silent: $detail · told on the screen")
+            FailureLog.warn("Player: $detail")
+            local.update { it.copy(silent = true) }
+        }
     }
 
     /** One step of [watch]: a phone without a network waits for it on purpose (M2). */
@@ -916,14 +1043,19 @@ class PlayerViewModel(
         allowDirect: Boolean = !fellBack && local.value.settings.directPlay != DirectPlayMode.Never,
         keepOnFailure: Boolean = true,
         attempt: Int = 1,
-    ) = reload(Reload(Choice(audioIndex, subtitleIndex, maxBitrate), allowDirect, keepOnFailure, attempt))
+        renew: Boolean = false,
+    ) = reload(Reload(Choice(audioIndex, subtitleIndex, maxBitrate), allowDirect, keepOnFailure, attempt, renew))
 
-    /** A stream asked again: its tracks and quality, whether direct play is allowed, how hard to try (L2). */
+    /**
+     * A stream asked again: its tracks and quality, whether direct play is allowed, how hard to try (L2),
+     * and whether it plays on a new player (after an audio output that went away, `SPEC.md` § 4.38).
+     */
     private data class Reload(
         val choice: Choice,
         val allowDirect: Boolean,
         val keepOnFailure: Boolean,
         val attempt: Int,
+        val renew: Boolean = false,
     )
 
     private fun reload(asked: Reload) {
@@ -963,7 +1095,7 @@ class PlayerViewModel(
                     notGiven(asked, generation, player, error)
                     return@launch
                 }
-            given(asked.choice, generation, player, stream, at)
+            given(asked.choice, generation, player, stream, at, asked.renew)
         }
     }
 
@@ -998,12 +1130,14 @@ class PlayerViewModel(
     }
 
     /** The stream asked, given: played from where the stream of before stands now. */
+    @Suppress("LongParameterList") // The stream given, what it was asked for, and on which player.
     private fun given(
         choice: Choice,
         generation: Int,
         player: VideoPlayer,
         stream: PlaybackStream,
         at: Duration,
+        renew: Boolean = false,
     ) {
         // The player went while the server answered (closed, released for another), another stream
         // was asked since, or an error shows: nothing to play (L7, L9).
@@ -1024,9 +1158,11 @@ class PlayerViewModel(
             )
         }
         watch.reset()
-        player.load(stream, now, choice.audioIndex, choice.subtitleIndex)
+        silence.reset()
+        val target = if (renew) renewPlayer(local.value.item, stream, "audio output lost, fallback") else player
+        target.load(stream, now, choice.audioIndex, choice.subtitleIndex)
         // A new stream asked while the screen is stopped (the network of a phone) stays paused (Y).
-        if (!screenStarted) player.pause()
+        if (!screenStarted) target.pause()
         reporter?.start()
     }
 
@@ -1360,6 +1496,9 @@ class PlayerViewModel(
 
     companion object {
         val TICK = 250.milliseconds
+
+        /** A loss of the audio output that long after the last replay has its own replays again. */
+        val REPLAY_WINDOW = 2.minutes
         private val QUALITY_LOOK = 1.seconds
 
         /** How long « Qualité réduite : réseau faible » stays. */

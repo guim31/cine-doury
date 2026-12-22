@@ -184,4 +184,15 @@
     <string name="mobile_settings_wifi">Qualité en Wi-Fi</string>
     <string name="mobile_settings_mobile">Qualité sur le réseau mobile</string>
     <string name="mobile_settings_quality_detail">Par défaut, au début de chaque lecture</string>
+    <!-- A picture without sound (SPEC.md § 4.38). -->
+    <string name="player_no_sound">Aucun son ne sort. Changez de piste audio, ou relancez la lecture.</string>
+    <string name="info_sound">Son en sortie</string>
+    <string name="info_sound_unselected">Aucun\u00A0: aucune piste audio choisie</string>
+    <string name="info_sound_not_taken">Aucun\u00A0: la sortie audio ne prend rien</string>
+    <string name="info_audio_replays">Sortie audio perdue</string>
+    <plurals name="info_audio_replays_value">
+        <item quantity="one">Flux relancé %1$d\u00A0fois sur un nouveau lecteur</item>
+        <item quantity="many">Flux relancé %1$d\u00A0fois sur un nouveau lecteur</item>
+        <item quantity="other">Flux relancé %1$d\u00A0fois sur un nouveau lecteur</item>
+    </plurals>
 </resources>

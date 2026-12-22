@@ -50,6 +50,10 @@ sealed interface PlayerError {
  * @param offline the phone has no network: the film plays on its margin, then waits for it (M2).
  * @param qualityReduced the quality just went down for a weak network: a discreet notice (M2).
  * @param qualityChosen the user chose the quality: it no longer follows the network (M2).
+ * @param silent the picture moves without sound, even on a new player (`SPEC.md` § 4.38): the screen
+ * says so, rather than a picture without sound that nothing explains.
+ * @param audioReplays how many times the stream was played again after its audio output went away
+ * (`SPEC.md` § 4.38); the information screen says it.
  */
 @Immutable
 data class PlayerState(
@@ -67,6 +71,8 @@ data class PlayerState(
     val offline: Boolean = false,
     val qualityReduced: Boolean = false,
     val qualityChosen: Boolean = false,
+    val silent: Boolean = false,
+    val audioReplays: Int = 0,
     val stream: PlaybackStream? = null,
     val fallback: String? = null,
     val audioIndex: Int? = null,

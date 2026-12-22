@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -28,6 +29,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -116,6 +118,9 @@ object PlayerPreview {
     const val STILL = "player-still"
     const val RETRY = "player-retry"
 
+    /** « Aucun son ne sort », on the picture (`SPEC.md` § 4.38). */
+    const val NO_SOUND = "player-no-sound"
+
     /** The position over the progress bar, read from outside by `:benchmark` (the optimised APK plays). */
     const val POSITION = "player-position"
     const val ERROR = "player-error"
@@ -197,6 +202,11 @@ fun PlayerScreen(
     var lastKey by remember { mutableIntStateOf(0) }
     val root = remember { FocusRequester() }
     val progress = remember { FocusRequester() }
+    val play = remember { FocusRequester() }
+
+    // Where the focus goes when the interface shows: « Lecture » (D), or the bar when a search or a
+    // jump showed it, to go on moving in the film with ← → (`SPEC.md` § 4.11).
+    var toBar by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(state)
     val overlay = state.error != null || state.stillWatching
     val pausedForSettings = remember { mutableStateOf(false) }
@@ -283,11 +293,13 @@ fun PlayerScreen(
                         }
 
                         NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            toBar = true
                             osd = true
                             actions.scrub(forward = true, repeat = repeat)
                         }
 
                         NativeKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            toBar = true
                             osd = true
                             actions.scrub(forward = false, repeat = repeat)
                         }
@@ -331,7 +343,10 @@ fun PlayerScreen(
                             }
 
                             event.type == KeyEventType.KeyUp -> {
-                                if (!resized && panel == null) osd = true
+                                if (!resized && panel == null) {
+                                    toBar = false
+                                    osd = true
+                                }
                                 resized = false
                             }
                         }
@@ -341,15 +356,18 @@ fun PlayerScreen(
                     when (event.key) {
                         Key.DirectionLeft -> {
                             actions.jump(forward = false)
+                            toBar = true
                             osd = true
                         }
 
                         Key.DirectionRight -> {
                             actions.jump(forward = true)
+                            toBar = true
                             osd = true
                         }
 
                         Key.DirectionCenter, Key.Enter -> {
+                            toBar = false
                             osd = true
                         }
 
@@ -372,6 +390,7 @@ fun PlayerScreen(
                 state,
                 actions,
                 progress,
+                play,
                 onPanel = {
                     panel = it
                     if (it == PlayerPanel.SubtitleSize) osd = false
@@ -383,6 +402,17 @@ fun PlayerScreen(
                 text = stringResource(R.string.player_reconnecting),
                 icon = CineIcons.Retry,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = CineSpacing.safeVertical + CineSpacing.s),
+            )
+        } else if (state.silent && state.error == null) {
+            // A picture without sound says so (`SPEC.md` § 4.38).
+            StatusPill(
+                text = stringResource(R.string.player_no_sound),
+                icon = CineIcons.Volume,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = CineSpacing.safeVertical + CineSpacing.s)
+                        .testTag(PlayerPreview.NO_SOUND),
             )
         }
         Corner(state, actions, sources, Modifier.align(Alignment.BottomEnd), panelOpen = panel != null)
@@ -402,13 +432,15 @@ fun PlayerScreen(
         state.error?.let { ErrorScreen(it, actions, onBack) }
     }
 
-    // The focus: on the bar when the interface shows, else on the screen itself, which takes the keys.
-    LaunchedEffect(osd, overlay, panel) {
+    // The focus: on « Lecture » when the interface shows (on the bar after a search or a jump), else on
+    // the screen itself, which takes the keys.
+    LaunchedEffect(osd, overlay, panel, toBar) {
         withFrameNanos { }
         runCatching {
             when {
                 overlay || panel != null -> Unit
-                osd -> progress.requestFocus()
+                osd && toBar -> progress.requestFocus()
+                osd -> play.requestFocus()
                 else -> root.requestFocus()
             }
         }
@@ -463,6 +495,7 @@ private fun Osd(
     state: PlayerState,
     actions: PlayerActions,
     progress: FocusRequester,
+    play: FocusRequester,
     onPanel: (PlayerPanel) -> Unit,
 ) {
     val colors = CineTheme.colors
@@ -484,9 +517,9 @@ private fun Osd(
             verticalArrangement = Arrangement.spacedBy(CineSpacing.xs),
         ) {
             Search(state, actions)
-            Bar(state, actions, progress)
+            Bar(state, actions, progress, play)
             Times(state)
-            Controls(state, actions, onPanel)
+            Controls(state, actions, play, progress, onPanel)
         }
     }
 }
@@ -546,12 +579,16 @@ private fun Search(
 
 private const val SIXTEEN_NINTHS = 16f / 9f
 
-/** The bar, focused when the interface shows: ← → search, OK plays or pauses (or goes to the search). */
+/**
+ * The bar, focused when a search or a jump shows the interface: ← → search, OK plays or pauses (or goes
+ * to the search), ↓ « Lecture ».
+ */
 @Composable
 private fun Bar(
     state: PlayerState,
     actions: PlayerActions,
     requester: FocusRequester,
+    play: FocusRequester,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shown = focused || LocalPreviewFocus.current == PlayerPreview.PROGRESS
@@ -567,6 +604,7 @@ private fun Bar(
                 .testTag(PlayerPreview.PROGRESS)
                 .logFocus(PlayerPreview.PROGRESS)
                 .focusRequester(requester)
+                .focusProperties { down = play }
                 .onFocusChanged { focused = it.isFocused }
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -621,46 +659,80 @@ private fun Times(state: PlayerState) {
     }
 }
 
+/**
+ * The buttons under the bar (D, `SPEC.md` § 4.11): « Lecture » exactly at the middle of the screen,
+ * whatever else is there; « Épisode précédent » and « Épisode suivant » against it, absent at the ends of
+ * the series (essai réel 5); the options grouped at the end of the row, under the time left. ↑ from
+ * « Lecture » goes to the bar.
+ */
 @Composable
 private fun Controls(
     state: PlayerState,
     actions: PlayerActions,
+    play: FocusRequester,
+    progress: FocusRequester,
     onPanel: (PlayerPanel) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = CineSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(CineSpacing.m, Alignment.CenterHorizontally),
-    ) {
-        // An episode: the previous and the next one on each side of « Lecture », absent at the ends of
-        // the series (essai réel 5).
-        if (state.previous != null) {
-            RoundIconButton(
-                icon = CineIcons.SkipPrevious,
-                label = stringResource(R.string.player_previous_episode),
-                onClick = actions::playPrevious,
-                focus = rememberCineFocus(PlayerPreview.PREVIOUS_EPISODE),
-                small = true,
-                modifier = Modifier.testTag(PlayerPreview.PREVIOUS_EPISODE).logFocus(PlayerPreview.PREVIOUS_EPISODE),
-            )
+    Row(modifier = Modifier.fillMaxWidth().padding(top = CineSpacing.xs)) {
+        // Two halves of the same width on each side of « Lecture »: it stays at the middle.
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+            if (state.previous != null) {
+                RoundIconButton(
+                    icon = CineIcons.SkipPrevious,
+                    label = stringResource(R.string.player_previous_episode),
+                    onClick = actions::playPrevious,
+                    focus = rememberCineFocus(PlayerPreview.PREVIOUS_EPISODE),
+                    small = true,
+                    modifier =
+                        Modifier
+                            .padding(end = CineSpacing.m)
+                            .testTag(PlayerPreview.PREVIOUS_EPISODE)
+                            .logFocus(PlayerPreview.PREVIOUS_EPISODE),
+                )
+            }
         }
         RoundIconButton(
             icon = if (state.playing) CineIcons.Pause else CineIcons.Play,
             label = stringResource(if (state.playing) R.string.player_pause else R.string.player_play),
             onClick = actions::togglePlay,
+            focusRequester = play,
             focus = rememberCineFocus(PlayerPreview.PLAY),
             small = true,
-            modifier = Modifier.testTag(PlayerPreview.PLAY).logFocus(PlayerPreview.PLAY),
+            modifier =
+                Modifier
+                    .focusProperties { up = progress }
+                    .testTag(PlayerPreview.PLAY)
+                    .logFocus(PlayerPreview.PLAY),
         )
-        if (state.next != null) {
-            RoundIconButton(
-                icon = CineIcons.SkipNext,
-                label = stringResource(R.string.player_next_episode),
-                onClick = actions::playNext,
-                focus = rememberCineFocus(PlayerPreview.NEXT_EPISODE),
-                small = true,
-                modifier = Modifier.testTag(PlayerPreview.NEXT_EPISODE).logFocus(PlayerPreview.NEXT_EPISODE),
-            )
+        Row(Modifier.weight(1f)) {
+            if (state.next != null) {
+                RoundIconButton(
+                    icon = CineIcons.SkipNext,
+                    label = stringResource(R.string.player_next_episode),
+                    onClick = actions::playNext,
+                    focus = rememberCineFocus(PlayerPreview.NEXT_EPISODE),
+                    small = true,
+                    modifier =
+                        Modifier
+                            .padding(start = CineSpacing.m)
+                            .testTag(PlayerPreview.NEXT_EPISODE)
+                            .logFocus(PlayerPreview.NEXT_EPISODE),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Options(state, actions, onPanel)
         }
+    }
+}
+
+/** Chapters, tracks, size of the subtitles, quality, settings, information: the end of the row. */
+@Composable
+private fun Options(
+    state: PlayerState,
+    actions: PlayerActions,
+    onPanel: (PlayerPanel) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(CineSpacing.m)) {
         if (state.chapters.isNotEmpty()) {
             RoundIconButton(
                 icon = CineIcons.Chapters,

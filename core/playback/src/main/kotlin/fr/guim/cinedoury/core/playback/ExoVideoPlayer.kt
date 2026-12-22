@@ -16,11 +16,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -56,6 +59,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
+/** A film: the focus of the sound, and the attributes the amplifier is asked about. */
+internal val AUDIO_ATTRIBUTES: AudioAttributes =
+    AudioAttributes
+        .Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+
 /**
  * [VideoPlayer] on Media3 ExoPlayer (`SPEC.md` § 4.11):
  * - every request to the server carries the headers of the source (Jellyfin: `Authorization`), and
@@ -68,8 +79,12 @@ import kotlin.time.Duration.Companion.milliseconds
  *   (`Surface.setFrameRate`); the change of mode, when needed, is the screen's ([DisplayModes]);
  * - a stream whose video or audio no decoder takes is a failure ([PlaybackFailure.Decoder]), for the
  *   fallback to transcoding, rather than a silent black picture;
- * - the focus of the sound, and headphones that go off pause, on the TV as on the phone;
- * - a multichannel track decoded to PCM keeps its channels ([DecoderChannels]), two with [forceStereo].
+ * - the focus of the sound, and headphones that go off pause, on the TV as on the phone; never the HDMI
+ *   that a change of the mode of the screen takes away a moment ([NoisyWatch]);
+ * - a multichannel track decoded to PCM keeps its channels ([DecoderChannels]), two with [forceStereo];
+ * - an audio output that goes away (the HDMI of the Shield at each change of mode) is told as such
+ *   ([PlaybackFailure.AudioOutput]), with the outputs that came and went ([AudioOutputWatch]), and the
+ *   audio actually handed to the output is in [snapshot], for a picture without sound (`SPEC.md` § 4.38).
  */
 @OptIn(UnstableApi::class)
 class ExoVideoPlayer(
@@ -83,8 +98,15 @@ class ExoVideoPlayer(
     buffer: PlayerBuffer = PlayerBuffer.tv(Runtime.getRuntime().maxMemory()),
     dataSources: DataSources = DataSources.Direct,
     private val nomad: Nomad? = null,
+    /** The clock of ExoPlayer: a fake one where a test runs it (Robolectric). */
+    clock: Clock = Clock.DEFAULT,
+    /** What the audio goes through: a test puts an output that fails as the HDMI of the Shield does. */
+    wrapAudioSink: (AudioSink) -> AudioSink = { it },
 ) : VideoPlayer {
     private val main = Handler(Looper.getMainLooper())
+
+    /** The audio outputs that come and go, from the start: the HDMI removed just before an error says why. */
+    private val outputs = AudioOutputWatch(context.applicationContext).also { it.start() }
     private val httpFactory =
         DefaultHttpDataSource
             .Factory()
@@ -136,6 +158,7 @@ class ExoVideoPlayer(
                     audioOffsetMillis,
                     allowDolbyVision,
                     forceStereo,
+                    wrapAudioSink,
                 ),
             ).setMediaSourceFactory(
                 DefaultMediaSourceFactory(
@@ -144,6 +167,7 @@ class ExoVideoPlayer(
                     if (nomad != null) NomadRetries() else DefaultLoadErrorHandlingPolicy(LOAD_RETRIES),
                 ),
             ).setLoadControl(loadControl)
+            .setClock(clock)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
             .build()
@@ -155,19 +179,18 @@ class ExoVideoPlayer(
                         C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                     },
                 )
-                // A call or another sound pauses, then resumes; headphones unplugged pause (M2). The TV too
-                // (improvement 2): Bluetooth headphones that go off pause the film rather than send its
-                // sound to the amplifier of the living room.
-                setAudioAttributes(
-                    AudioAttributes
-                        .Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(),
-                    true,
-                )
-                setHandleAudioBecomingNoisy(true)
+                // A call or another sound pauses, then resumes (M2). Headphones that go pause, by [noisy]
+                // rather than by Media3, which paused on the HDMI of each change of mode too (`SPEC.md` § 4.38).
+                setAudioAttributes(AUDIO_ATTRIBUTES, true)
+                setHandleAudioBecomingNoisy(false)
             }
+
+    /**
+     * Headphones unplugged pause (M2), the TV too (improvement 2): Bluetooth headphones that go off pause
+     * the film rather than send its sound to the amplifier of the living room. The HDMI does not.
+     */
+    private val noisy =
+        NoisyWatch(context, outputs, playing = { exo.playWhenReady }, pause = { exo.pause() }).also { it.start() }
 
     /** Which stream the margin follows: one more at each [load]. */
     private var streamId = 0
@@ -202,6 +225,24 @@ class ExoVideoPlayer(
 
     /** The channels the decoder hands to the output, PCM only. */
     private var decodedChannels: Int? = null
+
+    /** The audio format the renderer reads (the track of the file, or of the segments). */
+    private var audioInput: Format? = null
+
+    /** The format sent as it is to an amplifier whose output went away; null for PCM, or before any loss. */
+    private var lostPassthrough: Format? = null
+
+    /** The format the amplifier took as it is during this stream; null while none was (`SPEC.md` § 4.38). */
+    private var amplifierTook: Format? = null
+
+    /**
+     * The stream got ready once: its tracks were judged then ([checkDecoders]). A change of tracks later,
+     * while the amplifier's output comes and goes, is not a missing decoder (`SPEC.md` § 4.38).
+     */
+    private var ready = false
+
+    /** The audio track of this stream was written to the log: once per [load], not at each jump. */
+    private var audioLogged = false
     private var dropped = 0
     private var bandwidth: Long? = null
 
@@ -214,17 +255,34 @@ class ExoVideoPlayer(
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    eventFlow.tryEmit(
-                        PlayerEvent.Failed(
-                            error.toFailure(),
-                            PlaybackErrors.detail(error),
-                            track = PlaybackErrors.trackOf(error),
-                            stream = stream,
-                        ),
-                    )
+                    val track = PlaybackErrors.trackOf(error)
+                    val detail = PlaybackErrors.detail(error)
+                    // No decoder for a format the amplifier took during this stream: the output stopped
+                    // taking it (Media3 may report the decoder alone, -49999, its 5002 already forgotten).
+                    val failure =
+                        error.toFailure().let {
+                            if (it == PlaybackFailure.Decoder && track == StreamType.Audio && amplifierTook != null) {
+                                PlaybackFailure.AudioOutput
+                            } else {
+                                it
+                            }
+                        }
+                    if (failure == PlaybackFailure.AudioOutput) {
+                        val format = amplifierTook ?: (error as? ExoPlaybackException)?.rendererFormat ?: audioInput
+                        lostPassthrough = format?.takeIf { passthrough || amplifierTook != null }
+                    }
+                    if (track == StreamType.Audio) {
+                        AudioLog.line(
+                            "error: $failure · $detail · ${stream?.describe()} · " +
+                                (if (passthrough) "passthrough ${audioInput?.sampleMimeType}" else "decoded") +
+                                " · ${outputs.recent()}",
+                        )
+                    }
+                    eventFlow.tryEmit(PlayerEvent.Failed(failure, detail, track = track, stream = stream))
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) ready = true
                     if (playbackState == Player.STATE_ENDED) eventFlow.tryEmit(PlayerEvent.Ended(stream))
                 }
 
@@ -264,9 +322,30 @@ class ExoVideoPlayer(
                     audioTrackConfig: AudioSink.AudioTrackConfig,
                 ) {
                     passthrough = audioTrackConfig.encoding !in PCM_ENCODINGS
-                    if (passthrough) audioDecoder = null
+                    if (passthrough) {
+                        audioDecoder = null
+                        amplifierTook = audioInput
+                    }
                     decodedChannels =
                         if (passthrough) null else DecoderChannels.count(audioTrackConfig.channelConfig)
+                    if (!audioLogged) {
+                        audioLogged = true
+                        val output =
+                            if (passthrough) {
+                                "passthrough ${audioInput?.sampleMimeType}"
+                            } else {
+                                "PCM $decodedChannels ch from ${audioInput?.sampleMimeType}, decoder $audioDecoder"
+                            }
+                        AudioLog.line("track: $output · ${stream?.describe()}")
+                    }
+                }
+
+                override fun onAudioInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: DecoderReuseEvaluation?,
+                ) {
+                    audioInput = format
                 }
 
                 override fun onDroppedVideoFrames(
@@ -324,6 +403,10 @@ class ExoVideoPlayer(
         videoDecoder = null
         audioDecoder = null
         passthrough = false
+        audioInput = null
+        audioLogged = false
+        amplifierTook = null
+        ready = false
         loadsCompleted = 0
         failingLoads = 0
         lastLoadError = null
@@ -495,23 +578,47 @@ class ExoVideoPlayer(
         }
     }
 
-    /** No decoder for the video (or for every audio track): the server must transcode ([DecoderCheck]). */
+    /**
+     * No decoder for the video (or for every audio track): the server must transcode ([DecoderCheck]).
+     * Judged before the stream gets ready: later, while the amplifier's output comes and goes, a change of
+     * tracks is not a missing decoder. An audio format the amplifier took during this stream and no longer
+     * takes is its output that went away ([PlaybackFailure.AudioOutput], `SPEC.md` § 4.38): Media3 may have
+     * left the track out without an error, and the picture would go on without sound.
+     */
     private fun checkDecoders(tracks: Tracks) {
         if (decoderReported) return
         val missing = DecoderCheck.missing(tracks) ?: return
+        val took = amplifierTook
+        val failure =
+            when {
+                took != null && missing.track == StreamType.Audio -> PlaybackFailure.AudioOutput
+                ready || took != null -> return
+                else -> PlaybackFailure.Decoder
+            }
         decoderReported = true
+        val detail =
+            if (failure == PlaybackFailure.AudioOutput) {
+                lostPassthrough = took
+                "The amplifier no longer takes ${took?.sampleMimeType}: $missing"
+            } else {
+                "No decoder for $missing"
+            }
+        if (missing.track == StreamType.Audio) {
+            AudioLog.line("error: $failure · $detail · ${stream?.describe()} · ${outputs.recent()}")
+        }
         // Told with the stream it is about: posted, it may arrive after another load (L7).
         val current = stream
         main.post {
-            eventFlow.tryEmit(
-                PlayerEvent.Failed(PlaybackFailure.Decoder, "No decoder for $missing", missing.track, current),
-            )
+            eventFlow.tryEmit(PlayerEvent.Failed(failure, detail, missing.track, current))
         }
     }
+
+    override suspend fun awaitAudioOutput(): String = outputs.settle(lostPassthrough, AUDIO_ATTRIBUTES)
 
     override fun snapshot(): PlayerSnapshot {
         val video = exo.videoFormat
         val audio = exo.audioFormat
+        val audioGroups = exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         return PlayerSnapshot(
             position = exo.currentPosition.coerceAtLeast(0).milliseconds,
             duration =
@@ -532,6 +639,14 @@ class ExoVideoPlayer(
             loadsCompleted = loadsCompleted,
             failingLoads = failingLoads,
             lastLoadError = lastLoadError,
+            // The amplifier took the audio of this stream: it is expected, even once the output no longer takes it.
+            audioExpected = audioGroups.any { DecoderCheck.plays(it) } || amplifierTook != null,
+            audioSelected = audioGroups.any { it.isSelected },
+            audioRendered =
+                exo.audioDecoderCounters
+                    ?.also { it.ensureUpdated() }
+                    ?.renderedOutputBufferCount
+                    ?.toLong() ?: 0,
             margin =
                 margin?.status(
                     exo.currentPosition.coerceAtLeast(0).milliseconds,
@@ -615,6 +730,8 @@ class ExoVideoPlayer(
         )
 
     override fun release() {
+        noisy.stop()
+        outputs.stop()
         main.removeCallbacksAndMessages(null)
         margin?.release()
         exo.release()
@@ -654,12 +771,16 @@ class ExoVideoPlayer(
             }
 
         fun PlaybackException.toFailure(): PlaybackFailure = PlaybackErrors.failureOf(this)
+
+        /** « DirectPlay mkv », « Transcode ts », for the log. */
+        fun PlaybackStream.describe(): String = "$method ${container.orEmpty()}".trim()
     }
 
     /**
      * The renderers of the device: decoder fallback, the passthrough allowed, no Dolby Vision decoder
      * without the screen for it.
      */
+    @Suppress("LongParameterList") // The settings of the player, and the output a test puts in.
     private class Renderers(
         context: Context,
         private val capabilities: DeviceCapabilities,
@@ -667,6 +788,7 @@ class ExoVideoPlayer(
         private val audioOffsetMillis: Int,
         allowDolbyVision: Boolean,
         private val forceStereo: Boolean,
+        private val wrapAudioSink: (AudioSink) -> AudioSink,
     ) : DefaultRenderersFactory(context) {
         init {
             setEnableDecoderFallback(true)
@@ -755,6 +877,7 @@ class ExoVideoPlayer(
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                     .setAudioOutputProvider(output)
                     .build()
+                    .let(wrapAudioSink)
             if (audioOffsetMillis == 0) return sink
             // « Décalage audio »: the picture follows the clock of the sound; a clock ahead of the
             // sound heard shows each picture sooner, so the sound comes later than the picture.

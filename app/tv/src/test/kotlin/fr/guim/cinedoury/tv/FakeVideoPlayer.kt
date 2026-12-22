@@ -37,6 +37,17 @@ class FakeVideoPlayer : VideoPlayer {
     /** Whether the tracks asked for are in the stream (direct play), or need another stream. */
     var tracksInStream = true
 
+    /**
+     * The audio of the stream (`SPEC.md` § 4.38): one the device plays, chosen, and the buffers its output
+     * took. Without an audio track the device plays (the default), the picture is never silent.
+     */
+    var audioExpected = false
+    var audioSelected = false
+    var audioRendered = 0L
+
+    /** How many times the view model waited for the audio output to come back. */
+    var audioWaits = 0
+
     override val player: Player? = null
     override val events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 8)
 
@@ -85,7 +96,15 @@ class FakeVideoPlayer : VideoPlayer {
             loadsCompleted = loadsCompleted,
             failingLoads = failingLoads,
             lastLoadError = lastLoadError,
+            audioExpected = audioExpected,
+            audioSelected = audioSelected,
+            audioRendered = audioRendered,
         )
+
+    override suspend fun awaitAudioOutput(): String {
+        audioWaits++
+        return "output back (fake)"
+    }
 
     override fun release() {
         released = true

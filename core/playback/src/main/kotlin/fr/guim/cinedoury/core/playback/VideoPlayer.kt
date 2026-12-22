@@ -52,6 +52,14 @@ interface VideoPlayer {
     /** Where playback is, what it reads, and how well (for the information screen). */
     fun snapshot(): PlayerSnapshot
 
+    /**
+     * After the audio output went away ([fr.guim.cinedoury.core.model.PlaybackFailure.AudioOutput]):
+     * waits until the outputs of the device stay as they are and the amplifier takes again the format it
+     * was sent, a few seconds at most (`SPEC.md` § 4.38). Says what it saw, for the log. Still answers
+     * once the player is released.
+     */
+    suspend fun awaitAudioOutput(): String = "no wait"
+
     fun release()
 }
 
@@ -103,6 +111,12 @@ data class PlayerSnapshot(
     val failingLoads: Int = 0,
     /** Why the last load failed, for « Plus d'infos »; null while loads succeed. */
     val lastLoadError: String? = null,
+    /** The stream carries an audio track the device plays, decoded or sent to the amplifier (`SPEC.md` § 4.38). */
+    val audioExpected: Boolean = false,
+    /** An audio track of the stream is chosen. */
+    val audioSelected: Boolean = false,
+    /** The audio buffers the output took since the audio renderer started (each stream starts it again). */
+    val audioRendered: Long = 0,
 )
 
 /**

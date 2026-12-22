@@ -1,6 +1,7 @@
 package fr.guim.cinedoury.feature.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import fr.guim.cinedoury.core.model.AspectMode
 import fr.guim.cinedoury.core.model.ItemKind
@@ -238,6 +239,17 @@ fun PlayerState.infoLines(snapshot: PlayerSnapshot): List<Pair<String, String>> 
         (audio?.let { stringResource(R.string.info_audio_value, it.codec, it.channels, it.sampleRate) } ?: none)
     lines += stringResource(R.string.info_passthrough) to
         stringResource(if (audio?.passthrough == true) R.string.info_passthrough_on else R.string.info_passthrough_off)
+    // A picture without sound, and the stream played again after its audio output went away (`SPEC.md` § 4.38).
+    if (silent) {
+        lines += stringResource(R.string.info_sound) to
+            stringResource(
+                if (snapshot.audioSelected) R.string.info_sound_not_taken else R.string.info_sound_unselected,
+            )
+    }
+    if (audioReplays > 0) {
+        lines += stringResource(R.string.info_audio_replays) to
+            pluralStringResource(R.plurals.info_audio_replays_value, audioReplays, audioReplays)
+    }
     val audioDecoder = audio?.decoder
     if (audioDecoder != null) {
         // The channels decoded: an AAC 5.1 mixed down to two would show here (Shield, API 30).
