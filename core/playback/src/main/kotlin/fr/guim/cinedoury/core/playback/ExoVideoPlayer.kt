@@ -79,7 +79,8 @@ internal val AUDIO_ATTRIBUTES: AudioAttributes =
  *   (`Surface.setFrameRate`); the change of mode, when needed, is the screen's ([DisplayModes]);
  * - a stream whose video or audio no decoder takes is a failure ([PlaybackFailure.Decoder]), for the
  *   fallback to transcoding, rather than a silent black picture;
- * - the focus of the sound, and headphones that go off pause, on the TV as on the phone;
+ * - the focus of the sound, and headphones that go off pause, on the TV as on the phone; never the HDMI
+ *   that a change of the mode of the screen takes away a moment ([NoisyWatch]);
  * - a multichannel track decoded to PCM keeps its channels ([DecoderChannels]), two with [forceStereo];
  * - an audio output that goes away (the HDMI of the Shield at each change of mode) is told as such
  *   ([PlaybackFailure.AudioOutput]), with the outputs that came and went ([AudioOutputWatch]), and the
@@ -178,12 +179,18 @@ class ExoVideoPlayer(
                         C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                     },
                 )
-                // A call or another sound pauses, then resumes; headphones unplugged pause (M2). The TV too
-                // (improvement 2): Bluetooth headphones that go off pause the film rather than send its
-                // sound to the amplifier of the living room.
+                // A call or another sound pauses, then resumes (M2). Headphones that go pause, by [noisy]
+                // rather than by Media3, which paused on the HDMI of each change of mode too (`SPEC.md` § 4.38).
                 setAudioAttributes(AUDIO_ATTRIBUTES, true)
-                setHandleAudioBecomingNoisy(true)
+                setHandleAudioBecomingNoisy(false)
             }
+
+    /**
+     * Headphones unplugged pause (M2), the TV too (improvement 2): Bluetooth headphones that go off pause
+     * the film rather than send its sound to the amplifier of the living room. The HDMI does not.
+     */
+    private val noisy =
+        NoisyWatch(context, outputs, playing = { exo.playWhenReady }, pause = { exo.pause() }).also { it.start() }
 
     /** Which stream the margin follows: one more at each [load]. */
     private var streamId = 0
@@ -723,6 +730,7 @@ class ExoVideoPlayer(
         )
 
     override fun release() {
+        noisy.stop()
         outputs.stop()
         main.removeCallbacksAndMessages(null)
         margin?.release()

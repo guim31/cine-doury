@@ -1,6 +1,7 @@
 package fr.guim.cinedoury.tv
 
 import android.graphics.SurfaceTexture
+import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
@@ -21,6 +22,7 @@ import fr.guim.cinedoury.core.model.PlaybackInfoRequest
 import fr.guim.cinedoury.core.model.PlaybackProfiles
 import fr.guim.cinedoury.core.model.PlaybackStream
 import fr.guim.cinedoury.core.model.SilenceWatch
+import fr.guim.cinedoury.core.playback.AudioLog
 import fr.guim.cinedoury.core.playback.DeviceCapabilitiesReader
 import fr.guim.cinedoury.core.playback.ExoVideoPlayer
 import fr.guim.cinedoury.core.playback.PlayerEvent
@@ -68,6 +70,62 @@ class AudioFallbackOnDeviceTest {
 
     @Test
     fun aFallbackInTsSegmentsAfterAnAudioErrorIsHeard() = fallback(TS)
+
+    /**
+     * The « noisy » Android sends before it takes an output away, at each change of mode on the Shield
+     * (C, `SPEC.md` § 4.38): a PCM film (the audio encoded again in AAC) goes on playing on the TV.
+     * The broadcast is protected: `ci/emulator-audio.sh` sends it as root when the test says it is ready
+     * (`noisy-test ready`), and passes `noisy` only then.
+     */
+    @Test
+    fun aNoisyBroadcastNeverPausesTheTv() =
+        runBlocking {
+            assumeTrue("jellyfinUrl is not set", url.isNotBlank())
+            assumeTrue("noisy is not set", InstrumentationRegistry.getArguments().getString("noisy") == "true")
+            val source = source()
+            val device = DeviceCapabilitiesReader(context).read()
+            val profile = PlaybackProfiles.build(device).copy(transcodeContainer = FMP4)
+            val stream =
+                source.playback.playbackInfo(
+                    PlaybackInfoRequest(film(source, TITLE).id, profile, allowDirect = false, copyAudio = false),
+                )
+            val lines = mutableListOf<String>()
+            val sink = AudioLog.sink
+            AudioLog.sink = { line ->
+                synchronized(lines) { lines += line }
+                sink(line)
+            }
+            try {
+                withContext(Dispatchers.Main) {
+                    val player = player(device) { it }
+                    player.load(stream, START, stream.audioIndex, null)
+                    withTimeout(TIMEOUT) { while (player.snapshot().position < START + 2.seconds) delay(POLL) }
+                    Log.i("CineDoury", "noisy-test ready")
+                    val noisy =
+                        withTimeout(TIMEOUT) {
+                            var line: String? = null
+                            while (line == null) {
+                                delay(POLL)
+                                line = synchronized(lines) { lines.firstOrNull { it.startsWith("audio noisy:") } }
+                            }
+                            line
+                        }
+                    val at = player.snapshot().position
+                    delay(HEARD / 2)
+                    val after = player.snapshot()
+                    assertTrue(noisy.startsWith("audio noisy: TV") && noisy.endsWith("ignored"), noisy)
+                    assertTrue(player.player.playWhenReady, "paused by the noisy: $after")
+                    assertTrue(after.position >= at + 2.seconds, "the film did not go on: $at, then $after")
+                    player.release()
+                }
+            } finally {
+                AudioLog.sink = sink
+                surfaces.forEach { (texture, surface) ->
+                    surface.release()
+                    texture.release()
+                }
+            }
+        }
 
     private fun fallback(container: String) =
         runBlocking {

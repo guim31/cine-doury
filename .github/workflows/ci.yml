@@ -375,6 +375,7 @@ jobs:
             emulator-bitrate-logcat.txt
             emulator-audio.txt
             emulator-audio-logcat.txt
+            emulator-noisy.txt
             emulator-icons/
           if-no-files-found: ignore
 

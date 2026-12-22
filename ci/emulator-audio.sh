@@ -55,8 +55,9 @@ adb install -r -t "$tests"
 adb logcat -c || true
 set +e
 # Bounded: a test stuck on the device must not hold the job.
+test_class=fr.guim.cinedoury.tv.AudioFallbackOnDeviceTest
 timeout 600 adb shell am instrument -w -r -e jellyfinUrl "$url" \
-  -e class fr.guim.cinedoury.tv.AudioFallbackOnDeviceTest \
+  -e class "$test_class#aFallbackInFmp4SegmentsAfterAnAudioErrorIsHeard,$test_class#aFallbackInTsSegmentsAfterAnAudioErrorIsHeard" \
   fr.guim.cinedoury.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-audio.txt
 set -e
 # The lines of the audio (« audio … »): what the player saw and did, as on a Shield.
@@ -67,4 +68,39 @@ if grep -q -E "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed" emulator-audi
   adb logcat -d | grep -E "ExoPlayer|MediaCodec|AudioTrack|AndroidRuntime|cinedoury|CineDoury" | tail -n 150 || true
   echo "::error::the fallback after an audio error was not heard on the emulator"
   exit 1
+fi
+
+# The « noisy » of a change of mode (C, SPEC.md § 4.38): Android sends it a second before it unplugs the
+# HDMI of the Shield. A PCM film must go on playing on the TV. The broadcast is protected: only root
+# sends it, when the test says it plays (« noisy-test ready »). The emulator has a single mode of the
+# screen: the change of mode itself is not played here.
+if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then
+  log "noisy: sent as root while a PCM film plays"
+  adb logcat -c || true
+  (
+    for _ in $(seq 1 180); do
+      if adb logcat -d -s CineDoury:V | grep -q "noisy-test ready"; then
+        adb shell am broadcast -a android.media.AUDIO_BECOMING_NOISY
+        exit 0
+      fi
+      sleep 1
+    done
+  ) &
+  sender=$!
+  set +e
+  timeout 300 adb shell am instrument -w -r -e jellyfinUrl "$url" -e noisy true \
+    -e class "$test_class#aNoisyBroadcastNeverPausesTheTv" \
+    fr.guim.cinedoury.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee emulator-noisy.txt
+  set -e
+  kill "$sender" 2> /dev/null || true
+  adb logcat -d -s CineDoury:V AndroidRuntime:E >> emulator-audio-logcat.txt || true
+  adb unroot > /dev/null 2>&1 || true
+  if grep -q -E "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed" emulator-noisy.txt \
+    || ! grep -q "OK (1 test)" emulator-noisy.txt; then
+    grep "audio " emulator-audio-logcat.txt | tail -n 30 || true
+    echo "::error::a noisy broadcast paused the film on the TV emulator"
+    exit 1
+  fi
+else
+  echo "::notice::no root on this emulator: the noisy broadcast is not sent"
 fi

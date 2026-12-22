@@ -53,6 +53,9 @@ internal class AudioOutputWatch(
     /** The last changes, the newest last: « HDMI removed », for the log. */
     private val changes = ArrayDeque<Pair<Long, String>>()
 
+    /** The outputs removed lately, by type, the newest last: headphones just gone ([NoisyWatch]). */
+    private val removed = ArrayDeque<Pair<Long, Int>>()
+
     /** Android first tells of the outputs there already are: not a change. */
     private var initialSeen = false
 
@@ -92,8 +95,18 @@ internal class AudioOutputWatch(
         synchronized(changes) {
             changes.addLast(at to "$names $what")
             while (changes.size > KEPT) changes.removeFirst()
+            if (what == "removed") {
+                outputs.forEach { removed.addLast(at to it.type) }
+                while (removed.size > KEPT) removed.removeFirst()
+            }
         }
         AudioLog.line("output $what: $names")
+    }
+
+    /** The types of the outputs removed in the last [window]. */
+    fun removedWithin(window: kotlin.time.Duration): List<Int> {
+        val since = now() - window.inWholeMilliseconds
+        return synchronized(changes) { removed.filter { (time, _) -> time >= since }.map { it.second } }
     }
 
     /** « HDMI removed 0.1 s ago, HDMI added 0.07 s ago », the last changes; « no output change » else. */
@@ -156,10 +169,12 @@ internal class AudioOutputWatch(
             when (type) {
                 AudioDeviceInfo.TYPE_HDMI -> "HDMI"
                 AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
                 AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB"
+                AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
                 AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "headphones"
+                AudioDeviceInfo.TYPE_HEARING_AID -> "hearing aid"
                 else -> "output $type"
             }
     }

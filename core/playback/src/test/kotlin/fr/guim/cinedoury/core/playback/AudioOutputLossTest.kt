@@ -2,6 +2,7 @@ package fr.guim.cinedoury.core.playback
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Handler
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -61,6 +63,8 @@ import kotlin.time.Duration
  * HDMI output that takes it as it is; the output is unplugged under a track sent as it is, whose next
  * write fails (`DEAD_OBJECT`), and Media3, trying again at once while the output no longer takes
  * E-AC3, gives up. The media are made by the test: E-AC3 sync frames for the amplifier, a WAV for PCM.
+ * And the « noisy » Android sends before it takes an output away: the HDMI of a change of mode never
+ * pauses the TV, headphones do ([NoisyWatch]).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -163,6 +167,126 @@ class AudioOutputLossTest {
         // Nothing the device plays: no silence to tell, the fallback deals with it.
         assertTrue(!player.snapshot().audioExpected)
     }
+
+    @Test
+    fun `the noisy of a change of mode never pauses the TV, the HDMI going and coming back`() {
+        val shadow = shadowOf(audioManager)
+        val output = device(AudioDeviceInfo.TYPE_HDMI)
+        shadow.addOutputDevice(output, false)
+        val exo = playing()
+
+        // Android says « noisy » a second before it unplugs the HDMI of the Shield (Media3 paused at once),
+        // then the HDMI goes and comes back.
+        becomingNoisy()
+        assertTrue(exo.playWhenReady)
+        onPlayback(exo) {
+            shadow.removeOutputDevice(output, true)
+            shadow.addOutputDevice(output, true)
+        }
+        ShadowLooper.idleMainLooper()
+
+        assertTrue(exo.playWhenReady && exo.playbackState == Player.STATE_READY, "${exo.playbackState}")
+        assertTrue(lines.any { it == "audio noisy: TV · outputs HDMI · removed none · ignored" }, "$lines")
+    }
+
+    @Test
+    fun `headphones that go pause the TV`() {
+        val shadow = shadowOf(audioManager)
+        shadow.addOutputDevice(device(AudioDeviceInfo.TYPE_HDMI), false)
+        shadow.addOutputDevice(device(AudioDeviceInfo.TYPE_WIRED_HEADPHONES), false)
+        val exo = playing()
+
+        becomingNoisy()
+
+        assertTrue(!exo.playWhenReady)
+        assertTrue(lines.any { it == "audio noisy: TV · outputs HDMI, headphones · removed none · paused" }, "$lines")
+    }
+
+    @Test
+    fun `Bluetooth headphones already gone when the noisy comes pause the TV, not long gone`() {
+        val shadow = shadowOf(audioManager)
+        val headphones = device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        shadow.addOutputDevice(device(AudioDeviceInfo.TYPE_HDMI), false)
+        shadow.addOutputDevice(headphones, false)
+        // The watches alone, on a clock of the test: the broadcast may come after the output went.
+        var now = 0L
+        val outputs = AudioOutputWatch(context) { now }.also { it.start() }
+        var paused = 0
+        val noisy = NoisyWatch(context, outputs, playing = { true }, pause = { paused++ }).also { it.start() }
+        try {
+            shadow.removeOutputDevice(headphones, true)
+            now += 1_000
+            becomingNoisy()
+            assertEquals(1, paused)
+            assertTrue(lines.any { it == "audio noisy: TV · outputs HDMI · removed Bluetooth · paused" }, "$lines")
+
+            // Long gone: the noisy is about another output.
+            now += NoisyWatch.RECENT.inWholeMilliseconds
+            becomingNoisy()
+            assertEquals(1, paused)
+            assertTrue(lines.any { it == "audio noisy: TV · outputs HDMI · removed none · ignored" }, "$lines")
+        } finally {
+            noisy.stop()
+            outputs.stop()
+        }
+    }
+
+    @Test
+    fun `every noisy pauses the phone, as before`() {
+        shadowOf(context.getSystemService(UiModeManager::class.java))
+            .setCurrentModeType(Configuration.UI_MODE_TYPE_NORMAL)
+        shadowOf(audioManager).addOutputDevice(device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), false)
+        val exo = playing()
+
+        becomingNoisy()
+
+        assertTrue(!exo.playWhenReady)
+        assertTrue(lines.any { it == "audio noisy: phone · outputs speaker · removed none · paused" }, "$lines")
+    }
+
+    @Test
+    fun `the rule of the noisy, output by output`() {
+        val hdmi = AudioDeviceInfo.TYPE_HDMI
+        // The TV: headphones there or just gone pause; nothing else does.
+        assertTrue(!NoisyRule.pauses(tv = true, connected = listOf(hdmi), justRemoved = emptyList()))
+        assertTrue(!NoisyRule.pauses(tv = true, connected = listOf(hdmi), justRemoved = listOf(hdmi)))
+        assertTrue(!NoisyRule.pauses(tv = true, connected = emptyList(), justRemoved = emptyList()))
+        assertTrue(!NoisyRule.pauses(tv = true, connected = listOf(AudioDeviceInfo.TYPE_USB_DEVICE), emptyList()))
+        for (headphones in listOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+        )) {
+            assertTrue(NoisyRule.pauses(tv = true, connected = listOf(hdmi, headphones), emptyList()), "$headphones")
+            assertTrue(NoisyRule.pauses(tv = true, connected = listOf(hdmi), listOf(headphones)), "$headphones")
+        }
+        // The phone: always, the loudspeaker would take over.
+        assertTrue(NoisyRule.pauses(tv = false, connected = listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), emptyList()))
+    }
+
+    /**
+     * A PCM stream (a WAV) that plays, past its first second, over and over: the fake clock runs on its
+     * own while the test waits, and the stream must not end before the broadcast.
+     */
+    private fun playing(): ExoPlayer {
+        val player = player()
+        player.load(stream(wav(), "wav", PlayMethod.Transcode), Duration.ZERO, 1, null)
+        val exo = player.player as ExoPlayer
+        exo.repeatMode = Player.REPEAT_MODE_ONE
+        TestPlayerRunHelper.run(exo).untilPositionAtLeast(STEP_MS * 4)
+        assertTrue(exo.playWhenReady)
+        return exo
+    }
+
+    /** What Android sends before it takes an output away. */
+    private fun becomingNoisy() {
+        context.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun device(type: Int): AudioDeviceInfo = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
 
     /** The stream plays for a while with its audio chosen and taken, never silent for the watch. */
     private fun heard(player: ExoVideoPlayer) {
