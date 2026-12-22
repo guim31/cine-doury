@@ -6,6 +6,10 @@ technique est dans [`docs/SPEC.md`](docs/SPEC.md) ; les notes de chaque version 
 
 ## Non publié
 
+## 1.1.2 — 22/12/2026
+
+Notes de version : [`docs/releases/v1.1.2.md`](docs/releases/v1.1.2.md).
+
 Lecteur (les deux applis) :
 
 - **Plus de film muet après un changement de fréquence de l'écran** (Shield sur ampli) : quand la sortie
