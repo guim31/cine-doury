@@ -492,7 +492,7 @@ class Couch:
     def g07_subtitles(self, since):
         d = self.d
         self.in_player(osd=True)
-        at = self.focus_player("down", lambda tag: tag != "player-progress")
+        at = self.control_focused()
         self.to_control(at, "player-tracks")
         mark = d.mark()
         d.press("ok")
@@ -540,6 +540,19 @@ class Couch:
         direction = "down" if target > current else "up"
         for _ in range(abs(target - current)):
             self.focus_player(direction, lambda tag: True)
+
+    def control_focused(self):
+        """The button of the player the focus is on: « Lecture » as the interface shows (D), else the
+        one ↓ from the bar reaches."""
+        d = self.d
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            d.refresh()
+            at = self.last_focus()
+            if at in CONTROLS:
+                return at
+            time.sleep(0.1)
+        return self.focus_player("down", lambda tag: tag in CONTROLS)
 
     def focus_player(self, key, accept, limit=1):
         """Presses [key] until the player says the focus is on a tag [accept] takes."""
@@ -812,7 +825,7 @@ class Couch:
         if not screens or screens[-1] != "screen Player" or not moves:
             raise Skip("pas dans le lecteur (un geste précédent n'y a pas mené)")
         if moves[-1] == "paused":
-            # Paused by the gesture before: OK on the progress bar plays again.
+            # Paused by the gesture before: OK on « Lecture » (or on the bar) plays again.
             mark = d.mark()
             if not shown or shown[-1] != "osd shown":
                 d.press("ok")
@@ -863,8 +876,8 @@ MENU_LINE = "details-line-"
 HOME_START = ("tonight-0", "home-play")
 TONIGHT = "home-tonight"
 
-# The buttons of the player, left to right (`PlayerScreen`; the episodes around « Lecture », chapters and
-# quality only when they apply).
+# The buttons of the player, left to right (`PlayerScreen`; « Lecture » at the middle with the episodes
+# against it, the options at the end of the row; chapters and quality only when they apply).
 CONTROLS = [
     "player-previous-episode",
     "player-play",
